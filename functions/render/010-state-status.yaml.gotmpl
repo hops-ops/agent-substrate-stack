@@ -1,0 +1,33 @@
+# code: language=yaml
+#
+# Mark the stack ready when the control-plane Objects that gate startup exist.
+# Workload readiness is observed by clients; Object readiness follows the
+# provider-kubernetes default.
+#
+
+{{- $observed := $.observed.resources | default dict }}
+{{- $ready := true }}
+{{- range $key, $entry := $observed }}
+  {{- $resource := $entry.resource | default dict }}
+  {{- $status := $resource.status | default dict }}
+  {{- $objReady := false }}
+  {{- range ($status.conditions | default list) }}
+    {{- if and (eq .type "Ready") (eq .status "True") }}
+      {{- $objReady = true }}
+    {{- end }}
+  {{- end }}
+  {{- if and (hasPrefix "substrate-" $key) (not $objReady) }}
+    {{- $ready = false }}
+  {{- end }}
+{{- end }}
+
+{{- $status := dict
+  "ready" $ready
+  "namespace" $state.namespace
+  "version" $state.version
+  "snapshotLocation" $state.snapshotStorage.location
+  "gvisorRuntimeClassName" $state.backends.gvisorRuntimeClassName
+  "kataRuntimeClassName" $state.backends.kataRuntimeClassName
+  "kagentEnabled" $state.kagent.enabled
+}}
+{{- $_ := set $state "status" $status }}

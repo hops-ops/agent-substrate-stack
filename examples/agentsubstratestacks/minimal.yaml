@@ -1,0 +1,9 @@
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: AgentSubstrateStack
+metadata:
+  name: agent-substrate
+  namespace: default
+spec:
+  clusterName: my-cluster
+  snapshotStorage:
+    region: us-east-2

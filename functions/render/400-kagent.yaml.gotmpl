@@ -1,0 +1,64 @@
+# code: language=yaml
+#
+# Optional kagent overlay. Off by default. Installs the kagent CRD and
+# controller charts against the Substrate control plane this stack owns.
+# It does not install a second Substrate.
+#
+
+{{- if $state.kagent.enabled }}
+---
+apiVersion: helm.m.crossplane.io/v1beta1
+kind: Release
+metadata:
+  name: {{ $state.name }}-kagent-crds
+  annotations:
+    {{ setResourceNameAnnotation "kagent-crds" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    chart:
+      name: kagent-crds
+      repository: oci://ghcr.io/kagent-dev/kagent/helm
+      version: {{ $state.kagent.chartVersion | quote }}
+    namespace: {{ $state.kagent.namespace }}
+  providerConfigRef:
+    name: {{ $state.helmProviderConfigRef.name }}
+    kind: {{ $state.helmProviderConfigRef.kind }}
+---
+apiVersion: helm.m.crossplane.io/v1beta1
+kind: Release
+metadata:
+  name: {{ $state.name }}-kagent
+  annotations:
+    {{ setResourceNameAnnotation "kagent" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    chart:
+      name: kagent
+      repository: oci://ghcr.io/kagent-dev/kagent/helm
+      version: {{ $state.kagent.chartVersion | quote }}
+    namespace: {{ $state.kagent.namespace }}
+    values:
+      controller:
+        substrateClientCertificate:
+          enabled: true
+      config:
+        substrate:
+          apiEndpoint: dns:///api.ate-system.svc:443
+          routerUrl: https://atenet-router.ate-system.svc:443
+          actorJwtIssuer: https://idp.ate-system.svc
+      substrateWorkerPool:
+        create: true
+        replicas: {{ $state.kagent.workerReplicas }}
+        sandboxClass: gvisor
+        workerImage: {{ $state.workerImageGvisor | quote }}
+      harnesses:
+        enabled: true
+        snapshotLocation: {{ printf "s3://%s/kagent/" $state.snapshotStorage.bucket | quote }}
+  providerConfigRef:
+    name: {{ $state.helmProviderConfigRef.name }}
+    kind: {{ $state.helmProviderConfigRef.kind }}
+{{- end }}

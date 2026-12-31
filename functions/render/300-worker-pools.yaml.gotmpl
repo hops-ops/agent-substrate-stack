@@ -1,0 +1,142 @@
+# code: language=yaml
+#
+# Warm WorkerPools. gVisor workers run on regular Karpenter nodes and expect
+# the gvisor RuntimeClass from gvisor-stack. microVM workers schedule onto
+# kata-stack nested-virtualization nodes.
+#
+
+{{- if $state.gvisorPool.enabled }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-pool-gvisor
+  annotations:
+    {{ setResourceNameAnnotation "pool-gvisor" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: ate.dev/v1
+      kind: WorkerPool
+      metadata:
+        name: {{ $state.gvisorPool.name }}
+        namespace: {{ $state.gvisorPool.namespace }}
+        labels:
+          workload: {{ $state.gvisorPool.name }}
+          hops.ops.com.ai/runtime-class: {{ $state.backends.gvisorRuntimeClassName }}
+      spec:
+        replicas: {{ $state.gvisorPool.replicas }}
+        workerImage: {{ $state.workerImageGvisor | quote }}
+        sandboxClasses:
+        - name: gvisor
+        template:
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}
+{{- if $state.microvmPool.enabled }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-pool-microvm
+  annotations:
+    {{ setResourceNameAnnotation "pool-microvm" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: ate.dev/v1
+      kind: WorkerPool
+      metadata:
+        name: {{ $state.microvmPool.name }}
+        namespace: {{ $state.microvmPool.namespace }}
+        labels:
+          workload: {{ $state.microvmPool.name }}
+          hops.ops.com.ai/runtime-class: {{ $state.backends.kataRuntimeClassName }}
+      spec:
+        replicas: {{ $state.microvmPool.replicas }}
+        workerImage: {{ $state.workerImageMicrovm | quote }}
+        sandboxClasses:
+        - name: microvm
+        template:
+          nodeSelector:
+            {{- range $k, $v := $state.microvmPool.nodeSelector }}
+            {{ $k }}: {{ $v | quote }}
+            {{- end }}
+          tolerations:
+            {{- toYaml $state.microvmPool.tolerations | nindent 12 }}
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-sandboxconfig-microvm
+  annotations:
+    {{ setResourceNameAnnotation "sandboxconfig-microvm" }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: ate.dev/v1
+      kind: SandboxConfig
+      metadata:
+        name: microvm
+        annotations:
+          sandboxconfig.ate.dev/is-class-default: "true"
+      spec:
+        sandboxClass: microvm
+        defaultVersion: v3
+        versions:
+        - name: v3
+          state: Enabled
+          assets:
+            amd64:
+              cloud-hypervisor:
+                url: "s3://{{ $state.snapshotStorage.bucket }}/microvm-assets/amd64/417d50ed34c1b7b7ec064c16f0dacb5e14124237ee235dee4d6e08e95fbd6e22"
+                sha256: "417d50ed34c1b7b7ec064c16f0dacb5e14124237ee235dee4d6e08e95fbd6e22"
+              virtiofsd:
+                url: "s3://{{ $state.snapshotStorage.bucket }}/microvm-assets/amd64/15b2e72a78cc08a9bd8a6943e89fb69c88cb3cbeb63069efceade835342ac7d4"
+                sha256: "15b2e72a78cc08a9bd8a6943e89fb69c88cb3cbeb63069efceade835342ac7d4"
+              kata-kernel:
+                url: "s3://{{ $state.snapshotStorage.bucket }}/microvm-assets/amd64/011100a36d401b7eff9c4ab132bd570c9a4f9bd7a70550d32b0aaa6cb1455027"
+                sha256: "011100a36d401b7eff9c4ab132bd570c9a4f9bd7a70550d32b0aaa6cb1455027"
+              kata-image:
+                url: "s3://{{ $state.snapshotStorage.bucket }}/microvm-assets/amd64/aa68ad3e59041b00ccaf02a67ad5a40b142eb3c3dec2e1856f73a391b3c8c220"
+                sha256: "aa68ad3e59041b00ccaf02a67ad5a40b142eb3c3dec2e1856f73a391b3c8c220"
+            arm64:
+              cloud-hypervisor:
+                url: "s3://{{ $state.snapshotStorage.bucket }}/microvm-assets/arm64/2ce78f5cb82ff88c7244be050495fa6b61711ce4787d5d248e7dcd7af3672fca"
+                sha256: "2ce78f5cb82ff88c7244be050495fa6b61711ce4787d5d248e7dcd7af3672fca"
+              virtiofsd:
+                url: "s3://{{ $state.snapshotStorage.bucket }}/microvm-assets/arm64/4b43f4f6de6500203b01214a790314eea4182f5f110594ddb28ae2805622f06f"
+                sha256: "4b43f4f6de6500203b01214a790314eea4182f5f110594ddb28ae2805622f06f"
+              kata-kernel:
+                url: "s3://{{ $state.snapshotStorage.bucket }}/microvm-assets/arm64/daa09cde28472ee6afad203a20c94a6ce1c96c9d8dffafdd4c0e87c59262d64a"
+                sha256: "daa09cde28472ee6afad203a20c94a6ce1c96c9d8dffafdd4c0e87c59262d64a"
+              kata-image:
+                url: "s3://{{ $state.snapshotStorage.bucket }}/microvm-assets/arm64/6362419bd8e8a5be77d30d9a7ad520ac0cbe923caf49d39ccbae0d0226a39ab4"
+                sha256: "6362419bd8e8a5be77d30d9a7ad520ac0cbe923caf49d39ccbae0d0226a39ab4"
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}

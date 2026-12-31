@@ -1,0 +1,172 @@
+# code: language=yaml
+#
+# Initialize $state for AgentSubstrateStack.
+#
+# Substrate v1.1.0 is pinned. gVisor and Kata are backends owned by
+# gvisor-stack and kata-stack; this composition consumes their RuntimeClass
+# names and does not install either runtime.
+#
+
+{{- $xr := getCompositeResource . }}
+{{- $spec := $xr.spec | default dict }}
+{{- $metadata := $xr.metadata | default dict }}
+
+{{- $name := $metadata.name | default "agent-substrate" }}
+{{- $clusterName := $spec.clusterName | default $name }}
+{{- $namespace := $spec.namespace | default "ate-system" }}
+{{- if ne $namespace "ate-system" }}
+  {{- fail "spec.namespace must be ate-system; Substrate v1.1.0 refuses a relocated control-plane namespace" }}
+{{- end }}
+{{- $managementPolicies := $spec.managementPolicies | default (list "*") }}
+# renovate: datasource=github-releases depName=agent-substrate/substrate
+{{- $version := $spec.version | default "v1.1.0" }}
+
+{{- $kindKey := printf "hops.ops.com.ai/%s" (lower $xr.kind) }}
+{{- $defaultLabels := dict
+  "hops.ops.com.ai/managed" "true"
+  $kindKey $name
+}}
+{{- $labels := mergeOverwrite (dict) $defaultLabels ($spec.labels | default dict) }}
+
+{{- $k8sProviderConfigRef := $spec.kubernetesProviderConfigRef | default dict }}
+{{- $k8sProviderConfigRef = dict
+  "name" ($k8sProviderConfigRef.name | default $clusterName)
+  "kind" ($k8sProviderConfigRef.kind | default "ProviderConfig")
+}}
+{{- $helmProviderConfigRef := $spec.helmProviderConfigRef | default dict }}
+{{- $helmProviderConfigRef = dict
+  "name" ($helmProviderConfigRef.name | default $clusterName)
+  "kind" ($helmProviderConfigRef.kind | default "ProviderConfig")
+}}
+{{- $awsProviderConfigRef := $spec.awsProviderConfigRef | default dict }}
+{{- $awsProviderConfigRef = dict
+  "name" ($awsProviderConfigRef.name | default "default")
+  "kind" ($awsProviderConfigRef.kind | default "ProviderConfig")
+}}
+
+{{- $ingress := $spec.ingressAllowedSPIFFEIDs | default (list "spiffe://cluster.local/ns/ate-system/sa/atenet-client") }}
+{{- if eq (len $ingress) 0 }}
+  {{- fail "spec.ingressAllowedSPIFFEIDs must list at least one client SPIFFE ID" }}
+{{- end }}
+
+{{- $snap := $spec.snapshotStorage | default dict }}
+{{- $region := $snap.region | default "" }}
+{{- if eq $region "" }}
+  {{- fail "spec.snapshotStorage.region is required" }}
+{{- end }}
+{{- $bucket := $snap.bucket | default (printf "hops-ate-%s" $clusterName) }}
+{{- $prefix := $snap.prefix | default "snapshots" }}
+{{- $manageBucket := true }}
+{{- if hasKey $snap "manageBucket" }}
+  {{- $manageBucket = $snap.manageBucket }}
+{{- end }}
+{{- $snapshotLocation := printf "s3://%s/%s/" $bucket $prefix }}
+
+{{- $db := $spec.database | default dict }}
+{{- $dbMode := $db.mode | default "embedded" }}
+{{- if and (ne $dbMode "embedded") (ne $dbMode "external") }}
+  {{- fail "spec.database.mode must be embedded or external" }}
+{{- end }}
+{{- $embedded := $db.embedded | default dict }}
+{{- $external := $db.external | default dict }}
+{{- if and (eq $dbMode "external") (eq ($external.secretName | default "") "") }}
+  {{- fail "spec.database.external.secretName is required when database.mode is external" }}
+{{- end }}
+
+{{- $gvisor := $spec.gvisorPool | default dict }}
+{{- $gvisorEnabled := true }}
+{{- if hasKey $gvisor "enabled" }}
+  {{- $gvisorEnabled = $gvisor.enabled }}
+{{- end }}
+{{- $microvm := $spec.microvmPool | default dict }}
+{{- $microvmEnabled := true }}
+{{- if hasKey $microvm "enabled" }}
+  {{- $microvmEnabled = $microvm.enabled }}
+{{- end }}
+
+{{- $backends := $spec.backends | default dict }}
+{{- $gvisorClass := $backends.gvisorRuntimeClassName | default "gvisor" }}
+{{- $kataClass := $backends.kataRuntimeClassName | default "kata-clh" }}
+
+{{- $kataSelector := $microvm.nodeSelector | default (dict "kata.hops.ops.com.ai/enabled" "true") }}
+{{- $kataTolerations := $microvm.tolerations | default (list (dict
+  "key" "kata.hops.ops.com.ai/enabled"
+  "operator" "Equal"
+  "value" "true"
+  "effect" "NoSchedule"
+)) }}
+
+{{- $sleep := $spec.sleepWake | default dict }}
+{{- $creds := $spec.credentials | default dict }}
+{{- $grants := $creds.namespaceGrants | default list }}
+
+{{- $kagent := $spec.kagent | default dict }}
+{{- $kagentEnabled := false }}
+{{- if hasKey $kagent "enabled" }}
+  {{- $kagentEnabled = $kagent.enabled }}
+{{- end }}
+# renovate: datasource=docker depName=kagent-dev/kagent/helm/kagent registryUrl=ghcr.io
+{{- $kagentVersion := $kagent.chartVersion | default "1.1.1" }}
+
+{{- $state := dict
+  "name" $name
+  "clusterName" $clusterName
+  "namespace" $namespace
+  "version" $version
+  "managementPolicies" $managementPolicies
+  "labels" $labels
+  "kubernetesProviderConfigRef" $k8sProviderConfigRef
+  "helmProviderConfigRef" $helmProviderConfigRef
+  "awsProviderConfigRef" $awsProviderConfigRef
+  "ingressAllowedSPIFFEIDs" $ingress
+  "snapshotStorage" (dict
+    "region" $region
+    "bucket" $bucket
+    "prefix" $prefix
+    "manageBucket" $manageBucket
+    "location" $snapshotLocation
+  )
+  "database" (dict
+    "mode" $dbMode
+    "psqlClusterName" ($embedded.psqlClusterName | default (printf "%s-pg" $name))
+    "instances" ($embedded.instances | default 1)
+    "storageSize" ($embedded.storageSize | default "10Gi")
+    "storageClass" ($embedded.storageClass | default "gp3")
+    "externalSecretName" ($external.secretName | default "")
+    "externalSecretNamespace" ($external.secretNamespace | default $namespace)
+  )
+  "gvisorPool" (dict
+    "enabled" $gvisorEnabled
+    "name" ($gvisor.name | default "gvisor")
+    "replicas" ($gvisor.replicas | default 1)
+    "namespace" ($gvisor.namespace | default "ate-workers")
+  )
+  "microvmPool" (dict
+    "enabled" $microvmEnabled
+    "name" ($microvm.name | default "microvm")
+    "replicas" ($microvm.replicas | default 1)
+    "namespace" ($microvm.namespace | default "ate-workers")
+    "nodeSelector" $kataSelector
+    "tolerations" $kataTolerations
+  )
+  "backends" (dict
+    "gvisorRuntimeClassName" $gvisorClass
+    "kataRuntimeClassName" $kataClass
+  )
+  "sleepWake" (dict
+    "preferredFidelity" ($sleep.preferredFidelity | default "SNAPSHOT_FIDELITY_MEMORY")
+    "suspendMode" ($sleep.suspendMode | default "async")
+  )
+  "credentials" (dict
+    "namespaceGrants" $grants
+  )
+  "kagent" (dict
+    "enabled" $kagentEnabled
+    "namespace" ($kagent.namespace | default "kagent")
+    "chartVersion" $kagentVersion
+    "workerReplicas" ($kagent.workerReplicas | default 1)
+  )
+  "workerImageGvisor" (printf "ghcr.io/agent-substrate/substrate/ateworker-gvisor:%s" $version)
+  "workerImageMicrovm" (printf "ghcr.io/agent-substrate/substrate/ateworker-microvm:%s" $version)
+}}
+{{- $_ := set $ "state" $state }}

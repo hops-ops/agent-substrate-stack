@@ -1,0 +1,100 @@
+# code: language=yaml
+#
+# Stage Substrate v1.1.0 microVM assets into the snapshot bucket under
+# microvm-assets/. The prefix stays outside the snapshot location.
+#
+
+{{- if $state.microvmPool.enabled }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-assets-sa
+  annotations:
+    {{ setResourceNameAnnotation "assets-sa" }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: substrate-assets
+        namespace: ate-system
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: eks.aws.m.upbound.io/v1beta1
+kind: PodIdentityAssociation
+metadata:
+  name: {{ $state.name }}-assets
+  annotations:
+    {{ setResourceNameAnnotation "pod-identity-assets" }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    region: {{ $state.snapshotStorage.region }}
+    clusterName: {{ $state.clusterName }}
+    namespace: ate-system
+    serviceAccount: substrate-assets
+    roleArnSelector:
+      matchLabels:
+        hops.ops.com.ai/agentsubstratestack: {{ $state.name }}
+  providerConfigRef:
+    name: {{ $state.awsProviderConfigRef.name }}
+    kind: {{ $state.awsProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-assets-job
+  annotations:
+    {{ setResourceNameAnnotation "assets-job" }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: substrate-microvm-assets
+        namespace: ate-system
+      spec:
+        backoffLimit: 4
+        template:
+          spec:
+            restartPolicy: OnFailure
+            serviceAccountName: substrate-assets
+            containers:
+            - name: stage
+              image: docker.io/amazon/aws-cli:2.27.0
+              command: ["/bin/sh", "-c"]
+              args:
+              - |
+                set -eu
+                BUCKET="{{ $state.snapshotStorage.bucket }}"
+                ARCH=amd64
+                WORK=/tmp/assets
+                mkdir -p "$WORK"
+                curl -fsSL -o /tmp/kata-substrate.tar.zst "https://github.com/kata-containers/kata-containers/releases/download/4.4.0/kata-static-substrate-4.4.0-${ARCH}.tar.zst"
+                curl -fsSL -o /tmp/kata-static.tar.zst "https://github.com/kata-containers/kata-containers/releases/download/4.4.0/kata-static-4.4.0-${ARCH}.tar.zst"
+                curl -fsSL -o "$WORK/cloud-hypervisor" "https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/v53.1/cloud-hypervisor-static"
+                # The guest kernel, rootfs, and virtiofsd live inside the Kata
+                # release archives. Extract the files whose sha256 matches the
+                # SandboxConfig pins, then upload each object by digest.
+                tar --use-compress-program=unzstd -xf /tmp/kata-substrate.tar.zst -C "$WORK"
+                tar --use-compress-program=unzstd -xf /tmp/kata-static.tar.zst -C "$WORK"
+                find "$WORK" -type f -print0 | while IFS= read -r -d '' file; do
+                  sum=$(sha256sum "$file" | awk '{print $1}')
+                  case "$sum" in
+                    417d50ed34c1b7b7ec064c16f0dacb5e14124237ee235dee4d6e08e95fbd6e22|15b2e72a78cc08a9bd8a6943e89fb69c88cb3cbeb63069efceade835342ac7d4|011100a36d401b7eff9c4ab132bd570c9a4f9bd7a70550d32b0aaa6cb1455027|aa68ad3e59041b00ccaf02a67ad5a40b142eb3c3dec2e1856f73a391b3c8c220)
+                      aws s3 cp "$file" "s3://${BUCKET}/microvm-assets/${ARCH}/${sum}"
+                      ;;
+                  esac
+                done
+                aws s3 ls "s3://${BUCKET}/microvm-assets/${ARCH}/"
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}

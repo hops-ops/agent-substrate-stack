@@ -1,0 +1,177 @@
+name: on-pr
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - labeled
+      - opened
+      - reopened
+      - synchronize
+    paths:
+      - 'renovate.json'
+      - '.github/workflows/**'
+      - '.github/scripts/**'
+      - 'apis/**'
+      - 'examples/**'
+      - 'tests/**'
+      - 'functions/**'
+      - 'manifests/**'
+      - 'upbound.yaml'
+      - 'README.md'
+      - 'Makefile'
+
+permissions:
+  packages: write
+  contents: write
+  issues: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  validate:
+    uses: hops-ops/workflows-crossplane/.github/workflows/validate.yaml@v3.2.0
+    with:
+      examples: |
+        [
+          { "example": "examples/agentsubstratestacks/minimal.yaml" },
+          { "example": "examples/agentsubstratestacks/kagent.yaml" },
+          { "example": "examples/agentsubstratestacks/external-database.yaml" }
+        ]
+      api_path: apis/agentsubstratestacks
+      error_on_missing_schemas: true
+
+  test:
+    uses: hops-ops/workflows-crossplane/.github/workflows/test.yaml@v3.2.0
+
+  pre-e2e-cleanup:
+    name: pre-e2e-cleanup
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::034489662075:role/hops-github-actions
+          aws-region: us-east-2
+          role-duration-seconds: 3600
+      - name: Delete leftover e2e-ast clusters before the live run
+        run: bash .github/scripts/leftover-cleanup.sh
+
+  e2e:
+    needs:
+      - pre-e2e-cleanup
+    uses: hops-ops/workflows-crossplane/.github/workflows/e2e.yaml@v3.2.0
+    with:
+      aws: true
+      aws-use-oidc: true
+      aws-account-id: "034489662075"
+      aws-region: us-east-2
+      aws-role-duration-seconds: 7200
+      write-env-files: true
+      env-vars: |
+        {
+          "ADMIN_ROLE_ARN": "${{ vars.ADMIN_ROLE_ARN || 'arn:aws:iam::034489662075:role/aws-reserved/sso.amazonaws.com/us-east-2/AWSReservedSSO_AdminAccess_e8d960044a7864f6' }}",
+          "PRIVATE_SUBNET_ID_A": "${{ vars.PRIVATE_SUBNET_ID_A || 'subnet-0ba2f584c25e9435d' }}",
+          "PRIVATE_SUBNET_ID_B": "${{ vars.PRIVATE_SUBNET_ID_B || 'subnet-02e4d512f8859e684' }}",
+          "GITHUB_RUN_ID": "${{ github.run_id }}"
+        }
+      debug-resource-types: |
+        [
+          "agentsubstratestacks.hops.ops.com.ai",
+          "katastacks.hops.ops.com.ai",
+          "psqlstacks.hops.ops.com.ai"
+        ]
+      delete-extra-resources: |
+        [
+          "eksclusters.aws.hops.ops.com.ai"
+        ]
+      timeout-minutes: 100
+      cleanup-timeout-minutes: 25
+      delete-extra-resources-timeout-minutes: 25
+
+  e2e-live-diagnostics:
+    name: e2e-live-diagnostics
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::034489662075:role/hops-github-actions
+          aws-region: us-east-2
+          role-duration-seconds: 7200
+      - name: Print live Substrate diagnostics
+        run: |
+          set -eu
+          if ! command -v kubectl >/dev/null 2>&1; then
+            mkdir -p "$HOME/bin"
+            curl -fsSL -o "$HOME/bin/kubectl" "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+            chmod +x "$HOME/bin/kubectl"
+            export PATH="$HOME/bin:$PATH"
+          fi
+          i=0
+          seen=""
+          while [ "$i" -lt 110 ]; do
+            clusters=$(aws eks list-clusters --query 'clusters' --output text | tr '\t' '\n' | awk '/^e2e-ast-/' || true)
+            for cluster in $clusters; do
+              status=$(aws eks describe-cluster --name "$cluster" --query 'cluster.status' --output text 2>/dev/null || echo GONE)
+              if [ "$status" = "ACTIVE" ]; then
+                echo "=== live diagnostics for $cluster $(date -u +%H:%M:%S) ==="
+                aws eks update-kubeconfig --name "$cluster" --region "$AWS_REGION" >/dev/null
+                kubectl -n default logs job/e2e-substrate-verify || true
+                echo "=== persisted verifier log ==="
+                kubectl -n default get configmap e2e-verify-result -o go-template='{{index .data "verify.log"}}{{"\n"}}' || true
+                kubectl get nodes -o wide || true
+                kubectl -n ate-system get pods -o wide || true
+                kubectl -n ate-workers get pods,workerpool -o wide || true
+                seen="$cluster"
+              fi
+            done
+            i=$((i + 1))
+            sleep 60
+          done
+          if [ -z "$seen" ]; then
+            echo "No active e2e-ast cluster appeared for live diagnostics"
+          fi
+
+  leftover-cleanup:
+    name: leftover-cleanup
+    needs:
+      - e2e
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::034489662075:role/hops-github-actions
+          aws-region: us-east-2
+          role-duration-seconds: 3600
+      - name: Delete leftover e2e-ast clusters and nodes
+        run: bash .github/scripts/leftover-cleanup.sh
+
+  publish:
+    needs:
+      - validate
+      - test
+      - e2e
+    uses: hops-ops/workflows-crossplane/.github/workflows/publish.yaml@v3.2.0
+    secrets: inherit
+    with:
+      tag: pr-${{ github.event.pull_request.number }}-${{ github.sha }}

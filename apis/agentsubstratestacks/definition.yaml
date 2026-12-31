@@ -1,0 +1,201 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: agentsubstratestacks.hops.ops.com.ai
+spec:
+  group: hops.ops.com.ai
+  names:
+    kind: AgentSubstrateStack
+    plural: agentsubstratestacks
+  scope: Namespaced
+  defaultCompositeDeletePolicy: Foreground
+  versions:
+  - name: v1alpha1
+    referenceable: true
+    served: true
+    schema:
+      openAPIV3Schema:
+        description: AgentSubstrateStack installs Agent Substrate warm pools, sleep/wake snapshot storage, default-deny egress, and a secret-injecting gateway on EKS 1.37.
+        type: object
+        properties:
+          spec:
+            type: object
+            required:
+            - clusterName
+            - snapshotStorage
+            properties:
+              clusterName:
+                type: string
+              namespace:
+                type: string
+                default: ate-system
+              version:
+                type: string
+                default: v1.1.0
+              managementPolicies:
+                type: array
+                items:
+                  type: string
+              labels:
+                type: object
+                additionalProperties:
+                  type: string
+              kubernetesProviderConfigRef:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  kind:
+                    type: string
+              helmProviderConfigRef:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  kind:
+                    type: string
+              awsProviderConfigRef:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  kind:
+                    type: string
+              ingressAllowedSPIFFEIDs:
+                type: array
+                items:
+                  type: string
+              snapshotStorage:
+                type: object
+                required:
+                - region
+                properties:
+                  region:
+                    type: string
+                  bucket:
+                    type: string
+                  prefix:
+                    type: string
+                  manageBucket:
+                    type: boolean
+                    default: true
+              database:
+                type: object
+                properties:
+                  mode:
+                    type: string
+                    enum: [embedded, external]
+                    default: embedded
+                  embedded:
+                    type: object
+                    properties:
+                      psqlClusterName:
+                        type: string
+                      instances:
+                        type: integer
+                      storageSize:
+                        type: string
+                  external:
+                    type: object
+                    properties:
+                      secretName:
+                        type: string
+                      secretNamespace:
+                        type: string
+              backends:
+                type: object
+                properties:
+                  gvisorRuntimeClassName:
+                    type: string
+                    default: gvisor
+                  kataRuntimeClassName:
+                    type: string
+                    default: kata-clh
+              gvisorPool:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  name:
+                    type: string
+                  replicas:
+                    type: integer
+                  namespace:
+                    type: string
+              microvmPool:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  name:
+                    type: string
+                  replicas:
+                    type: integer
+                  namespace:
+                    type: string
+                  nodeSelector:
+                    type: object
+                    additionalProperties:
+                      type: string
+                  tolerations:
+                    type: array
+                    items:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+              sleepWake:
+                type: object
+                properties:
+                  preferredFidelity:
+                    type: string
+                  suspendMode:
+                    type: string
+              credentials:
+                type: object
+                properties:
+                  namespaceGrants:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        atespace:
+                          type: string
+                        allowedNamespaces:
+                          type: array
+                          items:
+                            type: string
+              kagent:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                    default: false
+                  namespace:
+                    type: string
+                  chartVersion:
+                    type: string
+                  workerReplicas:
+                    type: integer
+          status:
+            type: object
+            properties:
+              ready:
+                type: boolean
+              namespace:
+                type: string
+              version:
+                type: string
+              snapshotLocation:
+                type: string
+              gvisorRuntimeClassName:
+                type: string
+              kataRuntimeClassName:
+                type: string
+              kagentEnabled:
+                type: boolean
+              sleepWake:
+                type: object
+                properties:
+                  preferredFidelity:
+                    type: string
+                  suspendMode:
+                    type: string

@@ -1,0 +1,367 @@
+# code: language=yaml
+#
+# Worker namespace, credential namespace policy, and the bootstrap Job that
+# creates Substrate CA pools, API config, and Postgres roles.
+#
+
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-workers-namespace
+  annotations:
+    {{ setResourceNameAnnotation "workers-namespace" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: {{ $state.gvisorPool.namespace }}
+        labels: {{ $state.labels | toJson }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-credential-policy
+  annotations:
+    {{ setResourceNameAnnotation "credential-policy" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: k8s-credential-provider-namespace-policy
+        namespace: ate-system
+      data:
+        namespace-policy.yaml: |
+          policies:
+          {{- range $state.credentials.namespaceGrants }}
+          - atespace: {{ .atespace }}
+            allowedNamespaces:
+            {{- range .allowedNamespaces }}
+            - {{ . }}
+            {{- end }}
+          {{- end }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-bootstrap-sa
+  annotations:
+    {{ setResourceNameAnnotation "bootstrap-sa" }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: substrate-bootstrap
+        namespace: ate-system
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-bootstrap-rbac
+  annotations:
+    {{ setResourceNameAnnotation "bootstrap-rbac" }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata:
+        name: {{ $state.name }}-substrate-bootstrap
+      roleRef:
+        apiGroup: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: cluster-admin
+      subjects:
+      - kind: ServiceAccount
+        name: substrate-bootstrap
+        namespace: ate-system
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-bootstrap-script
+  annotations:
+    {{ setResourceNameAnnotation "bootstrap-script" }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: substrate-bootstrap
+        namespace: ate-system
+      data:
+        bootstrap.sh: |
+          #!/bin/sh
+          set -eu
+          VERSION="{{ $state.version }}"
+          REGION="{{ $state.snapshotStorage.region }}"
+          LOCATION="{{ $state.snapshotStorage.location }}"
+          DB_MODE="{{ $state.database.mode }}"
+          PG_CLUSTER="{{ $state.database.psqlClusterName }}"
+          EXT_SECRET="{{ $state.database.externalSecretName }}"
+          EXT_NS="{{ $state.database.externalSecretNamespace }}"
+          KAGENT="{{ $state.kagent.enabled }}"
+          curl -fsSL -o /usr/local/bin/kubectl-ate "https://github.com/agent-substrate/substrate/releases/download/${VERSION}/kubectl-ate-linux-amd64"
+          chmod +x /usr/local/bin/kubectl-ate
+          ensure_pool() {
+            ns="$1"; name="$2"; keytype="$3"
+            if kubectl -n "$ns" get secret "$name" >/dev/null 2>&1; then
+              echo "keeping secret $ns/$name"
+              return
+            fi
+            kubectl-ate admin make-ca-pool --name "$name" --secret-namespace "$ns" --ca-id 1 --key-type "$keytype"
+          }
+          kubectl create namespace podcertificate-controller-system --dry-run=client -o yaml | kubectl apply -f -
+          ensure_pool podcertificate-controller-system service-dns-ca-pool ED25519
+          ensure_pool podcertificate-controller-system pod-identity-ca-pool ED25519
+          ensure_pool podcertificate-controller-system postgres-ca-pool ED25519
+          ensure_pool ate-system actor-id-ca-pool ECDSAP256
+          ensure_pool ate-system egress-mitm-ca-pool ECDSAP256
+          if ! kubectl -n ate-system get secret actor-id-jwt-pool >/dev/null 2>&1; then
+            kubectl-ate admin make-jwt-pool --name actor-id-jwt-pool --secret-namespace ate-system
+          fi
+          kubectl -n ate-system get secret actor-id-ca-pool -o jsonpath='{.data.tls\.crt}' | base64 -d > /tmp/ca.crt
+          kubectl -n ate-system create secret generic actor-id-ca-certs --from-file=ca.crt=/tmp/ca.crt --dry-run=client -o yaml | kubectl apply -f -
+          ISSUER=$(kubectl get --raw /.well-known/openid-configuration | sed -n 's/.*"issuer":"\([^"]*\)".*/\1/p')
+          if [ -z "$ISSUER" ]; then
+            ISSUER="https://kubernetes.default.svc"
+          fi
+          cat <<EOF | kubectl apply -f -
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: ate-api-authentication
+            namespace: ate-system
+          data:
+            authentication.yaml: |
+              jwtProviders:
+              - name: kubernetes
+                issuer: ${ISSUER}
+                audiences:
+                - api.ate-system.svc
+          EOF
+          cat <<'EOF' | kubectl apply -f -
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: ate-api-config
+            namespace: ate-system
+          data:
+            apiconfig.textproto: |
+              logging: {
+                level: "info"
+              }
+          EOF
+          kubectl -n ate-system create configmap ate-api-server-envvars \
+            --from-literal=ATE_API_POSTGRES_READ_WRITE_ROLE=substrate_readwrite \
+            --from-literal=ATE_API_POSTGRES_OWNER_ROLE=substrate_owner \
+            --from-literal=ATE_API_ACTOR_JWT_ISSUER=https://idp.ate-system.svc \
+            --from-literal=ATE_API_SNAPSHOT_TRANSFER_SERVICE_ACCOUNT= \
+            --from-literal=ATE_API_SNAPSHOT_LOCATION="${LOCATION}" \
+            --dry-run=client -o yaml | kubectl apply -f -
+          if [ "$DB_MODE" = "embedded" ]; then
+            i=0
+            while [ "$i" -lt 90 ]; do
+              if kubectl -n ate-system get secret "${PG_CLUSTER}-superuser" >/dev/null 2>&1; then
+                break
+              fi
+              i=$((i+1))
+              sleep 10
+            done
+            USER=$(kubectl -n ate-system get secret "${PG_CLUSTER}-superuser" -o jsonpath='{.data.username}' | base64 -d)
+            PASS=$(kubectl -n ate-system get secret "${PG_CLUSTER}-superuser" -o jsonpath='{.data.password}' | base64 -d)
+            HOST=$(kubectl -n ate-system get secret "${PG_CLUSTER}-superuser" -o jsonpath='{.data.host}' | base64 -d)
+            PORT=$(kubectl -n ate-system get secret "${PG_CLUSTER}-superuser" -o jsonpath='{.data.port}' | base64 -d)
+            DB=$(kubectl -n ate-system get secret "${PG_CLUSTER}-app" -o jsonpath='{.data.dbname}' | base64 -d)
+          else
+            USER=$(kubectl -n "$EXT_NS" get secret "$EXT_SECRET" -o jsonpath='{.data.username}' | base64 -d)
+            PASS=$(kubectl -n "$EXT_NS" get secret "$EXT_SECRET" -o jsonpath='{.data.password}' | base64 -d)
+            HOST=$(kubectl -n "$EXT_NS" get secret "$EXT_SECRET" -o jsonpath='{.data.host}' | base64 -d)
+            PORT=$(kubectl -n "$EXT_NS" get secret "$EXT_SECRET" -o jsonpath='{.data.port}' | base64 -d)
+            DB=$(kubectl -n "$EXT_NS" get secret "$EXT_SECRET" -o jsonpath='{.data.dbname}' | base64 -d)
+          fi
+          OWNER_PASS=$(kubectl -n ate-system get secret substrate-db-roles -o jsonpath='{.data.owner}' 2>/dev/null | base64 -d || true)
+          RW_PASS=$(kubectl -n ate-system get secret substrate-db-roles -o jsonpath='{.data.readwrite}' 2>/dev/null | base64 -d || true)
+          if [ -z "$OWNER_PASS" ]; then
+            OWNER_PASS=$(head -c 24 /dev/urandom | base64 | tr -d '/+=' | head -c 24)
+            RW_PASS=$(head -c 24 /dev/urandom | base64 | tr -d '/+=' | head -c 24)
+            kubectl -n ate-system create secret generic substrate-db-roles --from-literal=owner="$OWNER_PASS" --from-literal=readwrite="$RW_PASS"
+          fi
+          export PGPASSWORD="$PASS"
+          psql "host=${HOST} port=${PORT} dbname=${DB} user=${USER} sslmode=require" \
+            -v substrate_schema=substrate \
+            -v substrate_owner_role=substrate_owner \
+            -v substrate_owner_user=substrate_owner_user \
+            -v substrate_owner_password="$OWNER_PASS" \
+            -v substrate_readwrite_role=substrate_readwrite \
+            -v substrate_readwrite_user=substrate_readwrite_user \
+            -v substrate_readwrite_password="$RW_PASS" \
+            -f /scripts/setup.sql
+          kubectl -n ate-system create secret generic ate-api-server-secret-envvars \
+            --from-literal=ATE_API_POSTGRES_OWNER_CONNECTION_STRING="postgres://substrate_owner_user:${OWNER_PASS}@${HOST}:${PORT}/${DB}?sslmode=require" \
+            --from-literal=ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING="postgres://substrate_readwrite_user:${RW_PASS}@${HOST}:${PORT}/${DB}?sslmode=require" \
+            --from-literal=ATE_API_POSTGRES_SCHEMA=substrate \
+            --dry-run=client -o yaml | kubectl apply -f -
+          if [ "$KAGENT" = "true" ]; then
+            kubectl create namespace kagent --dry-run=client -o yaml | kubectl apply -f -
+            kubectl label namespace kagent ate.dev/api-access=true --overwrite
+            psql "host=${HOST} port=${PORT} dbname=${DB} user=${USER} sslmode=require" -c "CREATE SCHEMA IF NOT EXISTS kagent;"
+            kubectl -n kagent create secret generic kagent-postgres-owner \
+              --from-literal=ownerConnectionString="postgres://${USER}:${PASS}@${HOST}:${PORT}/${DB}?sslmode=require" \
+              --dry-run=client -o yaml | kubectl apply -f -
+            kubectl -n kagent create secret generic kagent-postgres-readwrite \
+              --from-literal=readWriteConnectionString="postgres://${USER}:${PASS}@${HOST}:${PORT}/${DB}?sslmode=require" \
+              --dry-run=client -o yaml | kubectl apply -f -
+          fi
+          echo "substrate bootstrap complete region=${REGION}"
+        setup.sql: |
+        -- Copyright 2026 The Agent Substrate Authors
+        --
+        -- Licensed under the Apache License, Version 2.0 (the "License");
+        -- you may not use this file except in compliance with the License.
+        -- You may obtain a copy of the License at
+        --
+        --     http://www.apache.org/licenses/LICENSE-2.0
+        --
+        -- Unless required by applicable law or agreed to in writing, software
+        -- distributed under the License is distributed on an "AS IS" BASIS,
+        -- WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+        -- See the License for the specific language governing permissions and
+        -- limitations under the License.
+
+        SELECT
+            set_config('agent_substrate.setup_schema', :'substrate_schema', true) AS schema,
+            set_config('agent_substrate.setup_owner_role', :'substrate_owner_role', true) AS owner_role,
+            set_config('agent_substrate.setup_owner_user', :'substrate_owner_user', true) AS owner_user,
+            set_config('agent_substrate.setup_owner_password', :'substrate_owner_password', true) AS owner_password,
+            set_config('agent_substrate.setup_readwrite_role', :'substrate_readwrite_role', true) AS readwrite_role,
+            set_config('agent_substrate.setup_readwrite_user', :'substrate_readwrite_user', true) AS readwrite_user,
+            set_config('agent_substrate.setup_readwrite_password', :'substrate_readwrite_password', true) AS readwrite_password
+        \gset
+
+        DO $setup$
+        DECLARE
+            schema_name text := current_setting('agent_substrate.setup_schema');
+            owner_role text := current_setting('agent_substrate.setup_owner_role');
+            owner_user text := current_setting('agent_substrate.setup_owner_user');
+            owner_password text := NULLIF(current_setting('agent_substrate.setup_owner_password'), '');
+            readwrite_role text := current_setting('agent_substrate.setup_readwrite_role');
+            readwrite_user text := current_setting('agent_substrate.setup_readwrite_user');
+            readwrite_password text := NULLIF(current_setting('agent_substrate.setup_readwrite_password'), '');
+            managed record;
+            role_attrs record;
+            schema_owner text;
+        BEGIN
+            PERFORM pg_advisory_xact_lock(hashtextextended('agent-substrate:setup:' || schema_name, 0));
+
+            FOR managed IN SELECT * FROM (VALUES
+                (owner_role, false, NULL::text),
+                (readwrite_role, false, NULL::text),
+                (owner_user, true, owner_password),
+                (readwrite_user, true, readwrite_password)
+            ) AS roles(name, can_login, password) LOOP
+                SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolinherit
+                  INTO role_attrs FROM pg_roles WHERE rolname = managed.name;
+                IF NOT FOUND THEN
+                    IF managed.can_login THEN
+                        EXECUTE format('CREATE ROLE %I LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION', managed.name);
+                    ELSE
+                        EXECUTE format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION', managed.name);
+                    END IF;
+                ELSIF role_attrs.rolcanlogin <> managed.can_login OR role_attrs.rolsuper
+                   OR role_attrs.rolcreatedb OR role_attrs.rolcreaterole OR role_attrs.rolreplication
+                   OR (managed.can_login AND role_attrs.rolinherit) THEN
+                    RAISE EXCEPTION 'managed PostgreSQL role "%" conflicts with the required attributes', managed.name;
+                END IF;
+                IF managed.can_login THEN
+                    EXECUTE format('ALTER ROLE %I PASSWORD %L', managed.name, managed.password);
+                END IF;
+            END LOOP;
+
+            EXECUTE format('GRANT %I TO %I', owner_role, owner_user);
+            EXECUTE format('GRANT %I TO %I', readwrite_role, readwrite_user);
+
+            SELECT pg_get_userbyid(nspowner) INTO schema_owner FROM pg_namespace WHERE nspname = schema_name;
+            IF NOT FOUND THEN
+                EXECUTE format('CREATE SCHEMA %I AUTHORIZATION %I', schema_name, owner_role);
+            ELSIF schema_owner <> owner_role THEN
+                RAISE EXCEPTION 'PostgreSQL schema "%" is owned by "%", not "%"', schema_name, schema_owner, owner_role;
+            END IF;
+
+            REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+            EXECUTE format('REVOKE ALL ON SCHEMA %I FROM PUBLIC', schema_name);
+            EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I', schema_name, readwrite_role);
+            EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I', owner_role, schema_name, readwrite_role);
+            EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO %I', owner_role, schema_name, readwrite_role);
+            EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT EXECUTE ON ROUTINES TO %I', owner_role, schema_name, readwrite_role);
+            EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT USAGE ON TYPES TO %I', owner_role, schema_name, readwrite_role);
+        END
+        $setup$;
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-bootstrap-job
+  annotations:
+    {{ setResourceNameAnnotation "bootstrap-job" }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: substrate-bootstrap
+        namespace: ate-system
+      spec:
+        backoffLimit: 6
+        template:
+          spec:
+            restartPolicy: OnFailure
+            serviceAccountName: substrate-bootstrap
+            containers:
+            - name: bootstrap
+              image: docker.io/alpine/k8s:1.33.4
+              command: ["/bin/sh", "-c"]
+              args:
+              - apk add --no-cache postgresql-client curl bash >/dev/null && /bin/sh /scripts/bootstrap.sh
+              volumeMounts:
+              - name: scripts
+                mountPath: /scripts
+            volumes:
+            - name: scripts
+              configMap:
+                name: substrate-bootstrap
+                defaultMode: 493
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
