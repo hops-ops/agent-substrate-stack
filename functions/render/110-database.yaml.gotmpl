@@ -27,8 +27,7 @@ spec:
   app:
     role: substrate
     database: substrate
-  superuser:
-    enabled: true
+  # CNPG creates the superuser secret at <name>-superuser for the bootstrap job.
   monitoring:
     enabled: false
 {{- end }}
