@@ -50,8 +50,12 @@ _items = [
                     kind = "DeploymentRuntimeConfig"
                     metadata.name = "provider-helm-public-ecr"
                     spec.deploymentTemplate.spec = {
-                        selector.matchLabels."pkg.crossplane.io/provider" = "provider-helm-public-ecr"
-                        template.metadata.labels."pkg.crossplane.io/provider" = "provider-helm-public-ecr"
+                        selector.matchLabels = {
+                            "pkg.crossplane.io/provider" = "provider-helm-public-ecr"
+                        }
+                        template.metadata.labels = {
+                            "pkg.crossplane.io/provider" = "provider-helm-public-ecr"
+                        }
                         template.spec.containers = [{
                             name = "package-runtime"
                             env = [
@@ -195,7 +199,13 @@ _items = [
                             role = _node_role
                             clusterName = _test_name
                             subnetSelectorTerms = [{id = _private_subnet_ids[0]}, {id = _private_subnet_ids[1]}]
-                            securityGroupSelectorTerms = [{tags."aws:eks:cluster-name" = _test_name}]
+                            securityGroupSelectorTerms = [
+                                {
+                                    tags = {
+                                        "aws:eks:cluster-name" = _test_name
+                                    }
+                                }
+                            ]
                         }
                     }
                 }
@@ -230,7 +240,9 @@ _items = [
                             apiVersion = "v1"
                             kind = "ConfigMap"
                             metadata = {name = "e2e-substrate-verify", namespace = "default"}
-                            data."verify.sh" = _verify_script
+                            data = {
+                                "verify.sh" = _verify_script
+                            }
                         }
                         providerConfigRef = {name = _test_name, kind = "ProviderConfig"}
                     }
