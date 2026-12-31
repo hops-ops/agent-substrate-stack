@@ -108,6 +108,33 @@ def patch_egress(text: str) -> str:
     return "".join(lines)
 
 
+def patch_eks_credential_provider(doc: dict) -> None:
+    """Point atelet at the EKS kubelet image credential provider.
+
+    Upstream mounts GKE paths. EKS AL2023 nodes keep the provider binary and
+    config under /etc/eks/image-credential-provider/.
+    """
+    if doc.get("kind") != "DaemonSet" or doc.get("metadata", {}).get("name") != "atelet":
+        return
+    volumes = (
+        doc.get("spec", {})
+        .get("template", {})
+        .get("spec", {})
+        .get("volumes")
+        or []
+    )
+    for volume in volumes:
+        host_path = volume.get("hostPath")
+        if not host_path:
+            continue
+        if volume.get("name") == "image-credential-provider-bin":
+            host_path["path"] = "/etc/eks/image-credential-provider"
+            host_path["type"] = "Directory"
+        elif volume.get("name") == "image-credential-provider-config":
+            host_path["path"] = "/etc/eks/image-credential-provider/config.json"
+            host_path["type"] = "File"
+
+
 def patch_otel(doc: dict) -> None:
     if doc.get("kind") == "ConfigMap" and doc.get("metadata", {}).get("name") == "ate-otel-config":
         # The upstream ConfigMap points at GKE managed OpenTelemetry. EKS has no
@@ -128,6 +155,7 @@ def load_docs(path: Path) -> list[dict]:
         if not doc:
             continue
         patch_otel(doc)
+        patch_eks_credential_provider(doc)
         if doc.get("kind") in ("Deployment", "DaemonSet"):
             patch_s3(doc)
         docs.append(doc)

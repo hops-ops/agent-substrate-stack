@@ -2824,12 +2824,12 @@ spec:
                 type: Directory
             - name: image-credential-provider-bin
               hostPath:
-                path: /home/kubernetes/bin
-                type: DirectoryOrCreate
+                path: /etc/eks/image-credential-provider
+                type: Directory
             - name: image-credential-provider-config
               hostPath:
-                path: /etc/srv/kubernetes/cri_auth_config.yaml
-                type: FileOrCreate
+                path: /etc/eks/image-credential-provider/config.json
+                type: File
             - name: podidentity
               projected:
                 sources:

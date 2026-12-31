@@ -48,7 +48,7 @@ jobs:
   pre-e2e-cleanup:
     name: pre-e2e-cleanup
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       id-token: write
       contents: read
@@ -60,7 +60,7 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::034489662075:role/hops-github-actions
           aws-region: us-east-2
-          role-duration-seconds: 3600
+          role-duration-seconds: 7200
       - name: Delete leftover e2e-ast clusters before the live run
         run: bash .github/scripts/leftover-cleanup.sh
 
@@ -73,7 +73,7 @@ jobs:
       aws-use-oidc: true
       aws-account-id: "034489662075"
       aws-region: us-east-2
-      aws-role-duration-seconds: 7200
+      aws-role-duration-seconds: 14400
       write-env-files: true
       env-vars: |
         {
@@ -133,6 +133,17 @@ jobs:
                 kubectl -n default get configmap e2e-verify-result -o go-template='{{index .data "verify.log"}}{{"\n"}}' || true
                 kubectl get nodes -o wide || true
                 kubectl -n ate-system get pods -o wide || true
+                kubectl -n ate-system get events --sort-by=.lastTimestamp | tail -n 40 || true
+                for pod in $(kubectl -n ate-system get pods -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null); do
+                  ready=$(kubectl -n ate-system get pod "$pod" -o jsonpath='{.status.containerStatuses[*].ready}' 2>/dev/null || true)
+                  case "$ready" in
+                    *false*|"")
+                      echo "=== logs $pod ==="
+                      kubectl -n ate-system logs "$pod" --all-containers --tail=80 || true
+                      kubectl -n ate-system logs "$pod" --all-containers --previous --tail=40 || true
+                      ;;
+                  esac
+                done
                 kubectl -n ate-workers get pods,workerpool -o wide || true
                 seen="$cluster"
               fi
@@ -150,7 +161,7 @@ jobs:
       - e2e
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       id-token: write
       contents: read
@@ -162,7 +173,7 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::034489662075:role/hops-github-actions
           aws-region: us-east-2
-          role-duration-seconds: 3600
+          role-duration-seconds: 7200
       - name: Delete leftover e2e-ast clusters and nodes
         run: bash .github/scripts/leftover-cleanup.sh
 
