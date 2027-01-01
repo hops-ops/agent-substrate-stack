@@ -73,6 +73,19 @@ spec:
               args:
               - |
                 set -eu
+                # amazon/aws-cli does not ship tar or zstd.
+                if ! command -v tar >/dev/null 2>&1 || ! command -v unzstd >/dev/null 2>&1; then
+                  if command -v dnf >/dev/null 2>&1; then
+                    dnf install -y tar zstd
+                  elif command -v yum >/dev/null 2>&1; then
+                    yum install -y tar zstd
+                  elif command -v microdnf >/dev/null 2>&1; then
+                    microdnf install -y tar zstd
+                  else
+                    echo "tar and zstd are required to unpack Kata assets" >&2
+                    exit 1
+                  fi
+                fi
                 BUCKET="{{ $state.snapshotStorage.bucket }}"
                 ARCH=amd64
                 WORK=/tmp/assets

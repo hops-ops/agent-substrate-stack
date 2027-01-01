@@ -36,6 +36,7 @@ _items = [
                     metadata.name = "test-pg"
                     spec.targetNamespace = "ate-system"
                     spec.storage.class = "psql"
+                    spec.cnpg.values.enableSuperuserAccess = True
                 }
                 {
                     apiVersion = "kubernetes.m.crossplane.io/v1alpha1"

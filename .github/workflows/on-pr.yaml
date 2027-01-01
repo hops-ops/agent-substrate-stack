@@ -147,6 +147,8 @@ jobs:
                   esac
                 done
                 kubectl -n ate-workers get pods,workerpool -o wide || true
+                kubectl -n ate-workers get events --sort-by=.lastTimestamp | tail -n 30 || true
+                kubectl -n ate-system logs job/substrate-microvm-assets --tail=40 || true
                 seen="$cluster"
               fi
             done

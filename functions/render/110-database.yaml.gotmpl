@@ -28,7 +28,11 @@ spec:
   app:
     role: substrate
     database: substrate
-  # CNPG creates the superuser secret at <name>-superuser for the bootstrap job.
+  # CloudNativePG leaves superuser network access off unless this is set.
+  # The bootstrap job reads the generated <name>-superuser secret.
+  cnpg:
+    values:
+      enableSuperuserAccess: true
   monitoring:
     enabled: false
 {{- end }}
