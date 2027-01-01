@@ -15,9 +15,12 @@ wait_workers() {
   pool="$1"
   i=0
   while [ "$i" -lt 120 ]; do
-    ready=$(kubectl -n ate-workers get pods -l "ate.dev/worker-pool=${pool}" --field-selector=status.phase=Running -o name 2>/dev/null | wc -l)
-    if [ "$ready" -ge 1 ]; then
-      log "warm pool ${pool} has ${ready} running worker pods"
+    # A Running pod is not yet a schedulable worker. The pool reports ready
+    # only after the pod is Ready and the worker has registered.
+    ready=$(kubectl -n ate-workers get workerpool "$pool" -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)
+    pods=$(kubectl -n ate-workers get pods -l "ate.dev/worker-pool=${pool}" --field-selector=status.phase=Running -o name 2>/dev/null | wc -l)
+    if [ "${ready:-0}" -ge 1 ] && [ "$pods" -ge 1 ]; then
+      log "warm pool ${pool} has ${pods} running worker pods and ${ready} ready"
       return 0
     fi
     i=$((i+1))
@@ -25,7 +28,45 @@ wait_workers() {
   done
   kubectl -n ate-workers get pods -o wide || true
   kubectl get workerpool -A || true
-  fail "warm pool ${pool} had no running workers before any actor"
+  fail "warm pool ${pool} had no ready workers before any actor"
+}
+
+dump_placement() {
+  kubectl ate get actor-templates -a e2e || true
+  kubectl ate get workers -o yaml || true
+  kubectl -n ate-workers get workerpool,pods -o wide || true
+}
+
+wait_golden() {
+  name="$1"
+  i=0
+  while [ "$i" -lt 90 ]; do
+    json=$(kubectl ate get actor-template "$name" -a e2e -o json 2>/dev/null || true)
+    tag=$(printf '%s' "$json" | jq -r '.actorTemplates[0].status.goldenSnapshotStatus.goldenTag.name // .status.goldenSnapshotStatus.goldenTag.name // empty' 2>/dev/null || true)
+    err=$(printf '%s' "$json" | jq -r '.actorTemplates[0].status.goldenSnapshotStatus.errorMessage // .status.goldenSnapshotStatus.errorMessage // empty' 2>/dev/null || true)
+    if [ -n "$err" ]; then
+      printf '%s\n' "$json"
+      dump_placement
+      fail "golden snapshot for ${name} failed: ${err}"
+    fi
+    if [ -n "$tag" ]; then
+      log "golden snapshot ${name}: ${tag}"
+      return 0
+    fi
+    i=$((i+1))
+    sleep 10
+  done
+  kubectl ate get actor-template "$name" -a e2e -o yaml || true
+  dump_placement
+  fail "golden snapshot for ${name} was not ready"
+}
+
+resume_actor() {
+  name="$1"
+  if ! kubectl ate resume actor "$name" -a e2e; then
+    dump_placement
+    fail "resume ${name} failed"
+  fi
 }
 
 write_template() {
@@ -113,8 +154,8 @@ if [ "${ready:-0}" -lt 1 ]; then
   fail "no Ready node labeled gvisor.hops.ops.com.ai/enabled=true"
 fi
 
-# Kata nodes are launched by the pause pod. MicroVM workers also need atelet
-# to advertise ate.dev/kvm on that node before they can schedule.
+# Kata nodes are launched by the stack's kata-seed Deployment. MicroVM workers
+# also need atelet to advertise ate.dev/kvm on that node before they can schedule.
 i=0
 kata_ready=0
 while [ "$i" -lt 120 ]; do
@@ -133,6 +174,7 @@ if [ "$kata_ready" -lt 1 ]; then
 fi
 
 download_ate
+command -v jq >/dev/null || apk add --no-cache jq >/dev/null
 kubectl -n ate-system rollout status deploy/ate-api-server --timeout=20m
 kubectl -n ate-system rollout status deploy/ate-idp-server --timeout=10m
 kubectl -n ate-system rollout status deploy/ate-controller --timeout=5m
@@ -146,15 +188,19 @@ log "actors before create: ${actors_before:-none}"
 kubectl ate create atespace e2e
 write_template gvisor-probe gvisor
 write_template microvm-probe microvm
+# Template creation boots a golden actor on the matching warm worker. Resume
+# the test actor only after that boot has released the worker.
+wait_golden gvisor-probe
+wait_golden microvm-probe
 
 kubectl ate create actor gvisor-1 --template=gvisor-probe -a e2e
-kubectl ate resume actor gvisor-1 -a e2e
+resume_actor gvisor-1
 uname_g=$(fetch gvisor-1 uname)
 log "gvisor uname: ${uname_g}"
 echo "$uname_g" | grep -qiE 'gvisor|runsc' || fail "gVisor actor kernel did not look like gVisor/runsc: ${uname_g}"
 
 kubectl ate create actor microvm-1 --template=microvm-probe -a e2e
-kubectl ate resume actor microvm-1 -a e2e
+resume_actor microvm-1
 uname_m=$(fetch microvm-1 version)
 host_kernel=$(kubectl get nodes -o jsonpath='{.items[0].status.nodeInfo.kernelVersion}')
 log "microvm version: ${uname_m}"
@@ -166,7 +212,7 @@ log "marker before suspend: ${marker}"
 echo "$marker" | grep -q first || fail "filesystem marker missing before suspend"
 kubectl ate suspend actor gvisor-1 -a e2e --mode=sync
 start=$(date +%s%3N)
-kubectl ate resume actor gvisor-1 -a e2e
+resume_actor gvisor-1
 marker2=$(fetch gvisor-1 marker)
 end=$(date +%s%3N)
 latency=$((end-start))
