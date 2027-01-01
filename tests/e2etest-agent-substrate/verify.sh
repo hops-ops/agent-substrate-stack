@@ -95,6 +95,7 @@ fetch() {
 log "=== substrate e2e $(date -u +%FT%TZ) ==="
 kubectl get --raw /apis/certificates.k8s.io/v1 >/dev/null || fail "certificates.k8s.io/v1 is not served; EKS 1.37 is required"
 kubectl get runtimeclass gvisor >/dev/null || fail "RuntimeClass gvisor is missing"
+kubectl -n kube-system rollout status daemonset/e2e-install-runsc --timeout=10m || fail "runsc installer did not become ready"
 kubectl get runtimeclass kata-clh >/dev/null || kubectl get runtimeclass | grep -q kata || fail "Kata RuntimeClass from kata-stack is missing"
 
 download_ate

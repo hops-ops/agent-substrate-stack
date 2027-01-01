@@ -18,6 +18,7 @@ _private_subnet_ids = [
     file.read("env/PRIVATE_SUBNET_ID_B").strip()
 ]
 _verify_script = file.read("verify.sh")
+_install_runsc = file.read("install-runsc.sh")
 
 _now = str(int(math.floor(datetime.ticks())))
 _test_name = "e2e-ast-" + _now
@@ -220,6 +221,66 @@ _items = [
                         # never binds volumes on this cluster.
                         storageClass.provisioner = "ebs.csi.aws.com"
                         snapshotClass.driver = "ebs.csi.aws.com"
+                    }
+                }
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata = {name = "e2e-install-runsc", namespace = _namespace}
+                    spec = {
+                        managementPolicies = ["*"]
+                        forProvider.manifest = {
+                            apiVersion = "apps/v1"
+                            kind = "DaemonSet"
+                            metadata = {name = "e2e-install-runsc", namespace = "kube-system"}
+                            spec = {
+                                selector.matchLabels.app = "e2e-install-runsc"
+                                template = {
+                                    metadata.labels.app = "e2e-install-runsc"
+                                    spec = {
+                                        hostPID = True
+                                        affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms = [{
+                                            matchExpressions = [{
+                                                key = "eks.amazonaws.com/compute-type"
+                                                operator = "NotIn"
+                                                values = ["fargate"]
+                                            }]
+                                        }]
+                                        containers = [{
+                                            name = "install"
+                                            image = "docker.io/amazonlinux:2023"
+                                            command = ["/bin/sh", "-c"]
+                                            args = ["yum install -y util-linux curl tar gzip >/dev/null && /bin/sh /scripts/install-runsc.sh && sleep infinity"]
+                                            securityContext.privileged = True
+                                            volumeMounts = [
+                                                {name = "host", mountPath = "/host"}
+                                                {name = "scripts", mountPath = "/scripts"}
+                                            ]
+                                        }]
+                                        volumes = [
+                                            {name = "host", hostPath.path = "/"}
+                                            {name = "scripts", configMap.name = "e2e-install-runsc"}
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                        providerConfigRef = {name = _test_name, kind = "ProviderConfig"}
+                    }
+                }
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata = {name = "e2e-install-runsc-script", namespace = _namespace}
+                    spec = {
+                        managementPolicies = ["*"]
+                        forProvider.manifest = {
+                            apiVersion = "v1"
+                            kind = "ConfigMap"
+                            metadata = {name = "e2e-install-runsc", namespace = "kube-system"}
+                            data = {"install-runsc.sh" = _install_runsc}
+                        }
+                        providerConfigRef = {name = _test_name, kind = "ProviderConfig"}
                     }
                 }
                 {
