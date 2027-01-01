@@ -110,18 +110,18 @@ containers:
     # port 80 because the actor runs as root. Start it before the egress
     # probes so the wakeup probe is not waiting on those requests.
     cat > /data/serve-http << 'EOS'
-#!/bin/sh
-read -r line
-path=\$(printf '%s' "\$line" | awk '{print \$2}')
-file="/data\${path}"
-if [ -f "\$file" ]; then
-  body=\$(cat "\$file")
-  len=\$(printf '%s' "\$body" | wc -c | tr -d ' ')
-  printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' "\$len" "\$body"
-else
-  printf 'HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
-fi
-EOS
+    #!/bin/sh
+    read -r line
+    path=\$(printf '%s' "\$line" | awk '{print \$2}')
+    file="/data\${path}"
+    if [ -f "\$file" ]; then
+      body=\$(cat "\$file")
+      len=\$(printf '%s' "\$body" | wc -c | tr -d ' ')
+      printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' "\$len" "\$body"
+    else
+      printf 'HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+    fi
+    EOS
     chmod +x /data/serve-http
     nc -lk -p 80 -e /data/serve-http &
     (wget -q -O /data/denied -T 5 http://example.com || echo denied > /data/denied)
@@ -144,7 +144,10 @@ volumes:
 - name: data
   durableDir: {}
 EOF
-  kubectl ate create actor-template -f "/tmp/${name}.yaml"
+  if ! kubectl ate create actor-template -f "/tmp/${name}.yaml"; then
+    cat "/tmp/${name}.yaml" || true
+    fail "create actor template ${name} failed"
+  fi
 }
 
 fetch() {
