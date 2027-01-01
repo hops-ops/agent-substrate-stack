@@ -14,7 +14,7 @@ download_ate() {
 wait_workers() {
   pool="$1"
   i=0
-  while [ "$i" -lt 60 ]; do
+  while [ "$i" -lt 120 ]; do
     ready=$(kubectl -n ate-workers get pods -l "ate.dev/worker-pool=${pool}" --field-selector=status.phase=Running -o name 2>/dev/null | wc -l)
     if [ "$ready" -ge 1 ]; then
       log "warm pool ${pool} has ${ready} running worker pods"
@@ -111,6 +111,25 @@ done
 if [ "${ready:-0}" -lt 1 ]; then
   kubectl get nodes -L gvisor.hops.ops.com.ai/enabled -o wide || true
   fail "no Ready node labeled gvisor.hops.ops.com.ai/enabled=true"
+fi
+
+# Kata nodes are launched by the pause pod. MicroVM workers also need atelet
+# to advertise ate.dev/kvm on that node before they can schedule.
+i=0
+kata_ready=0
+while [ "$i" -lt 120 ]; do
+  kata_ready=$(kubectl get nodes -l kata.hops.ops.com.ai/enabled=true --no-headers 2>/dev/null | awk '$2=="Ready"{c++} END{print c+0}')
+  if [ "$kata_ready" -ge 1 ]; then
+    log "kata nodes ready: ${kata_ready}"
+    break
+  fi
+  i=$((i+1))
+  sleep 10
+done
+if [ "$kata_ready" -lt 1 ]; then
+  kubectl get nodes -L kata.hops.ops.com.ai/enabled -o wide || true
+  kubectl describe pod e2e-kata-node || true
+  fail "no Ready node labeled kata.hops.ops.com.ai/enabled=true"
 fi
 
 download_ate
