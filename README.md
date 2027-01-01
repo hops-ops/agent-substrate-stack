@@ -77,7 +77,9 @@ database can become ready. The embedded cluster uses StorageClass `psql`.
 On self-managed Karpenter clusters, set that class to the standard EBS CSI
 provisioner `ebs.csi.aws.com`. The psql-stack default provisioner is the EKS
 Auto Mode driver, which does not bind volumes on those nodes. Allow ingress
-clients with `spec.ingressAllowedSPIFFEIDs`.
+clients with `spec.ingressAllowedSPIFFEIDs`. `spec.authzBootstrapOwners`
+defaults to `system:serviceaccount:ate-system:ate-client`, which `kubectl ate`
+uses when `--token-file` is omitted. Replace that list on a shared cluster.
 
 ## Development
 

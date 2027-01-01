@@ -65,6 +65,11 @@ spec:
                 type: array
                 items:
                   type: string
+              authzBootstrapOwners:
+                description: Principals that own the Substrate install. Defaults to system:serviceaccount:ate-system:ate-client, which kubectl ate uses when --token-file is omitted. Replace this for a shared cluster.
+                type: array
+                items:
+                  type: string
               snapshotStorage:
                 type: object
                 required:

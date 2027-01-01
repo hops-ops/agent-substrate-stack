@@ -48,6 +48,12 @@
 {{- if eq (len $ingress) 0 }}
   {{- fail "spec.ingressAllowedSPIFFEIDs must list at least one client SPIFFE ID" }}
 {{- end }}
+# ate-setup defaults this to the shared ate-client ServiceAccount so kubectl ate
+# works without --token-file. ate-api-server refuses to start with an empty list.
+{{- $bootstrapOwners := $spec.authzBootstrapOwners | default (list "system:serviceaccount:ate-system:ate-client") }}
+{{- if eq (len $bootstrapOwners) 0 }}
+  {{- fail "spec.authzBootstrapOwners must list at least one principal" }}
+{{- end }}
 
 {{- $snap := $spec.snapshotStorage | default dict }}
 {{- $region := $snap.region | default "" }}
@@ -124,6 +130,7 @@
   "helmProviderConfigRef" $helmProviderConfigRef
   "awsProviderConfigRef" $awsProviderConfigRef
   "ingressAllowedSPIFFEIDs" $ingress
+  "authzBootstrapOwners" $bootstrapOwners
   "snapshotStorage" (dict
     "region" $region
     "bucket" $bucket

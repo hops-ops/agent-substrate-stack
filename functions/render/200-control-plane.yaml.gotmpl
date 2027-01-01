@@ -1770,6 +1770,7 @@ spec:
               - --drain-timeout=15s
               - --objectstore-plugin-socket=/run/objectstore-plugin/control.sock
               - --snapshot-location=@env
+              - --authz-bootstrap-owners={{ $state.authzBootstrapOwners | join "," }}
               securityContext:
                 allowPrivilegeEscalation: false
                 runAsNonRoot: true

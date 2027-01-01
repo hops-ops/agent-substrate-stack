@@ -152,6 +152,29 @@ def patch_eks_credential_provider(doc: dict) -> None:
         })
 
 
+def patch_api_bootstrap_owners(doc: dict) -> None:
+    """Require the bootstrap owner flag that ate-setup injects at install time.
+
+    ate-api-server exits unless --authz-bootstrap-owners lists at least one
+    principal. The render template fills the value from spec.
+    """
+    if doc.get("kind") != "Deployment" or doc.get("metadata", {}).get("name") != "ate-api-server":
+        return
+    containers = (
+        doc.get("spec", {})
+        .get("template", {})
+        .get("spec", {})
+        .get("containers")
+        or []
+    )
+    for container in containers:
+        if container.get("name") != "ate-api-server":
+            continue
+        args = [arg for arg in (container.get("args") or []) if not str(arg).startswith("--authz-bootstrap-owners=")]
+        args.append("--authz-bootstrap-owners={{ $state.authzBootstrapOwners | join \",\" }}")
+        container["args"] = args
+
+
 def patch_idp_issuer(doc: dict) -> None:
     """Set the actor JWT issuer that ate-setup injects at install time.
 
@@ -200,6 +223,7 @@ def load_docs(path: Path) -> list[dict]:
             continue
         patch_otel(doc)
         patch_eks_credential_provider(doc)
+        patch_api_bootstrap_owners(doc)
         patch_idp_issuer(doc)
         if doc.get("kind") in ("Deployment", "DaemonSet"):
             patch_s3(doc)
