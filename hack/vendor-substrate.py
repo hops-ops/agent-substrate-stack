@@ -133,6 +133,23 @@ def patch_eks_credential_provider(doc: dict) -> None:
         elif volume.get("name") == "image-credential-provider-config":
             host_path["path"] = "/etc/eks/image-credential-provider/config.json"
             host_path["type"] = "File"
+    spec = doc.setdefault("spec", {}).setdefault("template", {}).setdefault("spec", {})
+    tolerations = spec.setdefault("tolerations", [])
+    existing = {(item.get("key"), item.get("value")) for item in tolerations}
+    for key in (
+        "gvisor.hops.ops.com.ai/enabled",
+        "gvisor.hops.ops.com.ai/enabled-not-ready",
+        "kata.hops.ops.com.ai/enabled",
+        "kata.hops.ops.com.ai/enabled-not-ready",
+    ):
+        if (key, "true") in existing:
+            continue
+        tolerations.append({
+            "key": key,
+            "operator": "Equal",
+            "value": "true",
+            "effect": "NoSchedule",
+        })
 
 
 def patch_idp_issuer(doc: dict) -> None:

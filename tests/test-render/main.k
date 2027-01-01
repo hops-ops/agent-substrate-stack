@@ -23,6 +23,7 @@ _items = [
                     kind = "Object"
                     metadata.name = "test-pool-gvisor"
                     spec.forProvider.manifest.spec.replicas = 1
+                    spec.forProvider.manifest.spec.template.nodeSelector = {"gvisor.hops.ops.com.ai/enabled" = "true"}
                 }
                 {
                     apiVersion = "kubernetes.m.crossplane.io/v1alpha1"

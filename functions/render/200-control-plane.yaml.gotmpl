@@ -2643,6 +2643,24 @@ spec:
             - key: cloud.google.com/compute-class
               operator: Exists
               effect: NoSchedule
+            # gvisor-stack and kata-stack reserve their nodes with these taints.
+            # atelet has to run there so workers can use runsc and /dev/kvm.
+            - key: gvisor.hops.ops.com.ai/enabled
+              operator: Equal
+              value: "true"
+              effect: NoSchedule
+            - key: gvisor.hops.ops.com.ai/enabled-not-ready
+              operator: Equal
+              value: "true"
+              effect: NoSchedule
+            - key: kata.hops.ops.com.ai/enabled
+              operator: Equal
+              value: "true"
+              effect: NoSchedule
+            - key: kata.hops.ops.com.ai/enabled-not-ready
+              operator: Equal
+              value: "true"
+              effect: NoSchedule
             initContainers:
             - name: objectstore-plugin
               image: ghcr.io/agent-substrate/substrate/objectstore-plugin:v1.1.0

@@ -88,6 +88,11 @@
 {{- $gvisorClass := $backends.gvisorRuntimeClassName | default "gvisor" }}
 {{- $kataClass := $backends.kataRuntimeClassName | default "kata-clh" }}
 
+{{- $gvisorSelector := $gvisor.nodeSelector | default (dict "gvisor.hops.ops.com.ai/enabled" "true") }}
+{{- $gvisorTolerations := $gvisor.tolerations | default (list
+  (dict "key" "gvisor.hops.ops.com.ai/enabled" "operator" "Equal" "value" "true" "effect" "NoSchedule")
+  (dict "key" "gvisor.hops.ops.com.ai/enabled-not-ready" "operator" "Equal" "value" "true" "effect" "NoSchedule")
+) }}
 {{- $kataSelector := $microvm.nodeSelector | default (dict "kata.hops.ops.com.ai/enabled" "true") }}
 {{- $kataTolerations := $microvm.tolerations | default (list (dict
   "key" "kata.hops.ops.com.ai/enabled"
@@ -140,6 +145,8 @@
     "name" ($gvisor.name | default "gvisor")
     "replicas" ($gvisor.replicas | default 1)
     "namespace" ($gvisor.namespace | default "ate-workers")
+    "nodeSelector" $gvisorSelector
+    "tolerations" $gvisorTolerations
   )
   "microvmPool" (dict
     "enabled" $microvmEnabled

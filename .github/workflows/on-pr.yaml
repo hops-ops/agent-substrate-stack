@@ -86,6 +86,7 @@ jobs:
         [
           "agentsubstratestacks.hops.ops.com.ai",
           "katastacks.hops.ops.com.ai",
+          "gvisorstacks.hops.ops.com.ai",
           "psqlstacks.hops.ops.com.ai"
         ]
       delete-extra-resources: |

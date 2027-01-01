@@ -95,8 +95,23 @@ fetch() {
 log "=== substrate e2e $(date -u +%FT%TZ) ==="
 kubectl get --raw /apis/certificates.k8s.io/v1 >/dev/null || fail "certificates.k8s.io/v1 is not served; EKS 1.37 is required"
 kubectl get runtimeclass gvisor >/dev/null || fail "RuntimeClass gvisor is missing"
-kubectl -n kube-system rollout status daemonset/e2e-install-runsc --timeout=10m || fail "runsc installer did not become ready"
 kubectl get runtimeclass kata-clh >/dev/null || kubectl get runtimeclass | grep -q kata || fail "Kata RuntimeClass from kata-stack is missing"
+
+# GVisorStack installs runsc on nodes labeled for that pool. Wait until one is Ready.
+i=0
+while [ "$i" -lt 60 ]; do
+  ready=$(kubectl get nodes -l gvisor.hops.ops.com.ai/enabled=true --no-headers 2>/dev/null | awk '$2=="Ready"{c++} END{print c+0}')
+  if [ "$ready" -ge 1 ]; then
+    log "gvisor nodes ready: ${ready}"
+    break
+  fi
+  i=$((i+1))
+  sleep 10
+done
+if [ "${ready:-0}" -lt 1 ]; then
+  kubectl get nodes -L gvisor.hops.ops.com.ai/enabled -o wide || true
+  fail "no Ready node labeled gvisor.hops.ops.com.ai/enabled=true"
+fi
 
 download_ate
 kubectl -n ate-system rollout status deploy/ate-api-server --timeout=20m

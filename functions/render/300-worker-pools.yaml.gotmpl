@@ -1,8 +1,8 @@
 # code: language=yaml
 #
-# Warm WorkerPools. gVisor workers run on regular Karpenter nodes and expect
-# the gvisor RuntimeClass from gvisor-stack. microVM workers schedule onto
-# kata-stack nested-virtualization nodes.
+# Warm WorkerPools. gVisor workers schedule onto gvisor-stack nodes, which
+# install runsc and taint themselves for that pool. microVM workers schedule
+# onto kata-stack nested-virtualization nodes.
 #
 
 {{- if $state.gvisorPool.enabled }}
@@ -32,6 +32,12 @@ spec:
         sandboxClasses:
         - name: gvisor
         template:
+          nodeSelector:
+            {{- range $k, $v := $state.gvisorPool.nodeSelector }}
+            {{ $k }}: {{ $v | quote }}
+            {{- end }}
+          tolerations:
+            {{- toYaml $state.gvisorPool.tolerations | nindent 12 }}
           resources:
             requests:
               cpu: 250m

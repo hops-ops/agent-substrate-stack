@@ -18,7 +18,6 @@ _private_subnet_ids = [
     file.read("env/PRIVATE_SUBNET_ID_B").strip()
 ]
 _verify_script = file.read("verify.sh")
-_install_runsc = file.read("install-runsc.sh")
 
 _now = str(int(math.floor(datetime.ticks())))
 _test_name = "e2e-ast-" + _now
@@ -87,6 +86,25 @@ _items = [
                     kind = "Configuration"
                     metadata.name = "hops-ops-psql-stack"
                     spec.package = "ghcr.io/hops-ops/psql-stack:v0.9.2"
+                }
+                {
+                    apiVersion = "pkg.crossplane.io/v1"
+                    kind = "Configuration"
+                    metadata.name = "hops-ops-gvisor-stack"
+                    spec.package = "ghcr.io/hops-ops/gvisor-stack:pr-1-6b4b95afce3485fd639e3459f54c09c6481f1955"
+                }
+                # PSQLStack stays NotReady without cert-manager and the snapshot CRDs.
+                {
+                    apiVersion = "pkg.crossplane.io/v1"
+                    kind = "Configuration"
+                    metadata.name = "hops-ops-cert-stack"
+                    spec.package = "ghcr.io/hops-ops/cert-stack:v0.5.2"
+                }
+                {
+                    apiVersion = "pkg.crossplane.io/v1"
+                    kind = "Configuration"
+                    metadata.name = "hops-ops-volume-snapshot-stack"
+                    spec.package = "ghcr.io/hops-ops/volume-snapshot-stack:v0.1.5"
                 }
             ]
             extraResources = [
@@ -212,6 +230,40 @@ _items = [
                 }
                 {
                     apiVersion = "hops.ops.com.ai/v1alpha1"
+                    kind = "GVisorStack"
+                    metadata = {name = "gvisor", namespace = _namespace}
+                    spec = {
+                        clusterName = _test_name
+                        karpenter = {
+                            role = _node_role
+                            clusterName = _test_name
+                            # The throwaway cluster is amd64. GVisorStack defaults to arm64.
+                            architecture = "amd64"
+                            subnetSelectorTerms = [{id = _private_subnet_ids[0]}, {id = _private_subnet_ids[1]}]
+                            securityGroupSelectorTerms = [
+                                {
+                                    tags = {
+                                        "aws:eks:cluster-name" = _test_name
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+                {
+                    apiVersion = "hops.ops.com.ai/v1alpha1"
+                    kind = "CertStack"
+                    metadata = {name = "cert", namespace = _namespace}
+                    spec = {clusterName = _test_name}
+                }
+                {
+                    apiVersion = "hops.ops.com.ai/v1alpha1"
+                    kind = "VolumeSnapshotStack"
+                    metadata = {name = "snapshot", namespace = _namespace}
+                    spec = {clusterName = _test_name}
+                }
+                {
+                    apiVersion = "hops.ops.com.ai/v1alpha1"
                     kind = "PSQLStack"
                     metadata = {name = "psql", namespace = _namespace}
                     spec = {
@@ -221,81 +273,6 @@ _items = [
                         # never binds volumes on this cluster.
                         storageClass.provisioner = "ebs.csi.aws.com"
                         snapshotClass.driver = "ebs.csi.aws.com"
-                    }
-                }
-                {
-                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
-                    kind = "Object"
-                    metadata = {name = "e2e-install-runsc", namespace = _namespace}
-                    spec = {
-                        managementPolicies = ["*"]
-                        forProvider.manifest = {
-                            apiVersion = "apps/v1"
-                            kind = "DaemonSet"
-                            metadata = {name = "e2e-install-runsc", namespace = "kube-system"}
-                            spec = {
-                                selector.matchLabels.app = "e2e-install-runsc"
-                                template = {
-                                    metadata.labels.app = "e2e-install-runsc"
-                                    spec = {
-                                        hostPID = True
-                                        affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms = [{
-                                            matchExpressions = [{
-                                                key = "eks.amazonaws.com/compute-type"
-                                                operator = "NotIn"
-                                                values = ["fargate"]
-                                            }]
-                                        }]
-                                        containers = [{
-                                            name = "install"
-                                            image = "docker.io/amazonlinux:2023"
-                                            command = ["/bin/sh", "-c"]
-                                            args = ["yum install -y util-linux curl tar gzip >/dev/null && /bin/sh /scripts/install-runsc.sh && sleep infinity"]
-                                            securityContext.privileged = True
-                                            volumeMounts = [
-                                                {name = "host", mountPath = "/host"}
-                                                {name = "scripts", mountPath = "/scripts"}
-                                            ]
-                                        }]
-                                        volumes = [
-                                            {name = "host", hostPath.path = "/"}
-                                            {name = "scripts", configMap.name = "e2e-install-runsc"}
-                                        ]
-                                    }
-                                }
-                            }
-                        }
-                        providerConfigRef = {name = _test_name, kind = "ProviderConfig"}
-                    }
-                }
-                {
-                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
-                    kind = "Object"
-                    metadata = {name = "e2e-install-runsc-script", namespace = _namespace}
-                    spec = {
-                        managementPolicies = ["*"]
-                        forProvider.manifest = {
-                            apiVersion = "v1"
-                            kind = "ConfigMap"
-                            metadata = {name = "e2e-install-runsc", namespace = "kube-system"}
-                            data = {"install-runsc.sh" = _install_runsc}
-                        }
-                        providerConfigRef = {name = _test_name, kind = "ProviderConfig"}
-                    }
-                }
-                {
-                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
-                    kind = "Object"
-                    metadata = {name = "e2e-gvisor-runtimeclass", namespace = _namespace}
-                    spec = {
-                        managementPolicies = ["*"]
-                        forProvider.manifest = {
-                            apiVersion = "node.k8s.io/v1"
-                            kind = "RuntimeClass"
-                            metadata.name = "gvisor"
-                            handler = "runsc"
-                        }
-                        providerConfigRef = {name = _test_name, kind = "ProviderConfig"}
                     }
                 }
                 {

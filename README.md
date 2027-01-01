@@ -13,7 +13,7 @@ Mode.
 | Substrate v1.1.0 control plane | `atecontroller`, `ate-api-server`, `ate-idp-server`, `atelet`, `atenet-router`, `atenet-egress`, pod certificate controller |
 | Embedded `PSQLCluster` | CloudNativePG database for actor state and the embedded OpenFGA store. Set `database.mode: external` to use an existing psql-stack cluster |
 | S3 bucket and Pod Identity | Snapshot storage for suspend/resume. Substrate stores snapshots in object storage, not EBS |
-| `WorkerPool` `gvisor` | Warm gVisor workers on regular Karpenter nodes |
+| `WorkerPool` `gvisor` | Warm gVisor workers on gvisor-stack nodes |
 | `WorkerPool` `microvm` | Warm microVM workers on kata-stack nested-virtualization nodes |
 | `SandboxConfig` | Upstream gVisor config plus a microVM config whose assets are staged to S3 |
 | Credential provider | Kubernetes Secrets provider with a default-deny atespace policy |
@@ -28,7 +28,9 @@ never sees the raw secret.
 
 This stack does not install gVisor or Kata.
 
-- gVisor workers expect RuntimeClass `gvisor` from [`hops-ops/gvisor-stack`](https://github.com/hops-ops/gvisor-stack).
+- gVisor workers expect RuntimeClass `gvisor` and nodes labeled
+  `gvisor.hops.ops.com.ai/enabled=true` from [`hops-ops/gvisor-stack`](https://github.com/hops-ops/gvisor-stack).
+  Those nodes are tainted `gvisor.hops.ops.com.ai/enabled=true:NoSchedule`.
 - microVM workers expect kata-stack nested-virtualization nodes labeled
   `kata.hops.ops.com.ai/enabled=true` and tainted
   `kata.hops.ops.com.ai/enabled=true:NoSchedule`. Kata Containers themselves
@@ -96,9 +98,8 @@ records resume latency, disallowed egress fails, an injected credential works
 without the raw value appearing in the actor, and cleans up. Leftover cleanup
 deletes any remaining `e2e-ast-*` clusters.
 
-gvisor-stack was unpublished when this package was written, so the e2e installs
-RuntimeClass `gvisor` and runsc itself. Switch that fixture to the published
-gvisor-stack package when it exists.
+The live e2e installs `ghcr.io/hops-ops/gvisor-stack` and a `GVisorStack`
+so RuntimeClass `gvisor` and runsc come from that package.
 
 ## License
 

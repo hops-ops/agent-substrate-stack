@@ -227,7 +227,13 @@ spec:
             fi
             sleep 10
           done
+          # setup.sql uses set_config(..., true), which lasts only for the
+          # current transaction. psql autocommit would drop those settings
+          # before the DO block runs, and psql exits 0 on SQL errors unless
+          # ON_ERROR_STOP is set.
           psql "host=${HOST} port=${PORT} dbname=${DB} user=${USER} sslmode=require" \
+            -v ON_ERROR_STOP=1 \
+            --single-transaction \
             -v substrate_schema=substrate \
             -v substrate_owner_role=substrate_owner \
             -v substrate_owner_user=substrate_owner_user \
