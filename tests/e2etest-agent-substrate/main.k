@@ -276,36 +276,6 @@ _items = [
                         snapshotClass.driver = "ebs.csi.aws.com"
                     }
                 }
-                # MicroVM workers request ate.dev/kvm, which Karpenter cannot
-                # see until a kata node is up and atelet advertises the device.
-                # This pause pod selects the kata pool without that resource so
-                # Karpenter launches the first nested-virtualization node.
-                {
-                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
-                    kind = "Object"
-                    metadata = {name = "e2e-kata-node", namespace = _namespace}
-                    spec = {
-                        managementPolicies = ["*"]
-                        forProvider.manifest = {
-                            apiVersion = "v1"
-                            kind = "Pod"
-                            metadata = {name = "e2e-kata-node", namespace = "default"}
-                            spec = {
-                                nodeSelector = {"kata.hops.ops.com.ai/enabled" = "true"}
-                                tolerations = [
-                                    {key = "kata.hops.ops.com.ai/enabled", operator = "Equal", value = "true", effect = "NoSchedule"}
-                                    {key = "kata.hops.ops.com.ai/enabled-not-ready", operator = "Equal", value = "true", effect = "NoSchedule"}
-                                ]
-                                containers = [{
-                                    name = "pause"
-                                    image = "registry.k8s.io/pause:3.10"
-                                    resources.requests = {cpu = "10m", memory = "16Mi"}
-                                }]
-                            }
-                        }
-                        providerConfigRef = {name = _test_name, kind = "ProviderConfig"}
-                    }
-                }
                 {
                     apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
                     kind = "Object"

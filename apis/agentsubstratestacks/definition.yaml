@@ -160,6 +160,15 @@ spec:
                     items:
                       type: object
                       x-kubernetes-preserve-unknown-fields: true
+                  seed:
+                    description: Low-priority placeholder that selects the Kata pool without requesting ate.dev/kvm. Karpenter cannot launch the first nested-virtualization node for a microVM worker, because that worker requests ate.dev/kvm and the device appears only after atelet starts. Defaults to enabled, with one replica per microVM warm-pool replica.
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                        default: true
+                      replicas:
+                        type: integer
               sleepWake:
                 type: object
                 properties:

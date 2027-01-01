@@ -15,6 +15,7 @@ Mode.
 | S3 bucket and Pod Identity | Snapshot storage for suspend/resume. Substrate stores snapshots in object storage, not EBS |
 | `WorkerPool` `gvisor` | Warm gVisor workers on gvisor-stack nodes |
 | `WorkerPool` `microvm` | Warm microVM workers on kata-stack nested-virtualization nodes |
+| Kata node seed | Default-on low-priority Deployment that selects the Kata pool without requesting `ate.dev/kvm` |
 | `SandboxConfig` | Upstream gVisor config plus a microVM config whose assets are staged to S3 |
 | Credential provider | Kubernetes Secrets provider with a default-deny atespace policy |
 | Optional kagent | `spec.kagent.enabled` installs kagent 1.1.1 against this Substrate. Off by default |
@@ -35,6 +36,13 @@ This stack does not install gVisor or Kata.
   `kata.hops.ops.com.ai/enabled=true` and tainted
   `kata.hops.ops.com.ai/enabled=true:NoSchedule`. Kata Containers themselves
   come from [`hops-ops/kata-stack`](https://github.com/hops-ops/kata-stack).
+  A microVM worker requests `ate.dev/kvm`. `atelet` advertises that device
+  only after it starts on a node, and Karpenter will not launch the first
+  Kata node for a resource no instance type advertises yet. The stack
+  therefore runs a low-priority seed Deployment that selects the Kata pool
+  and does not request KVM. Its replica count follows the microVM warm pool.
+  Disable it with `spec.microvmPool.seed.enabled: false` when Kata nodes are
+  already present.
 
 Removing AgentSubstrateStack does not remove Agent Sandbox. `agent-sandbox-stack`
 owns `agents.x-k8s.io` and does not depend on Substrate.

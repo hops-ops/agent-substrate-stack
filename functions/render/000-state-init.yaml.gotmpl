@@ -106,6 +106,21 @@
   "value" "true"
   "effect" "NoSchedule"
 )) }}
+{{- $seed := $microvm.seed | default dict }}
+{{- $seedEnabled := true }}
+{{- if hasKey $seed "enabled" }}
+  {{- $seedEnabled = $seed.enabled }}
+{{- end }}
+{{- $seedReplicas := $microvm.replicas | default 1 }}
+{{- if hasKey $seed "replicas" }}
+  {{- $seedReplicas = $seed.replicas }}
+{{- end }}
+{{- $seedTolerations := concat $kataTolerations (list (dict
+  "key" "kata.hops.ops.com.ai/enabled-not-ready"
+  "operator" "Equal"
+  "value" "true"
+  "effect" "NoSchedule"
+)) }}
 
 {{- $sleep := $spec.sleepWake | default dict }}
 {{- $creds := $spec.credentials | default dict }}
@@ -162,6 +177,9 @@
     "namespace" ($microvm.namespace | default "ate-workers")
     "nodeSelector" $kataSelector
     "tolerations" $kataTolerations
+    "seedEnabled" $seedEnabled
+    "seedReplicas" $seedReplicas
+    "seedTolerations" $seedTolerations
   )
   "backends" (dict
     "gvisorRuntimeClassName" $gvisorClass

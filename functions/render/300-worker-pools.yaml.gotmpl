@@ -92,6 +92,85 @@ spec:
   providerConfigRef:
     name: {{ $state.kubernetesProviderConfigRef.name }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- if $state.microvmPool.seedEnabled }}
+---
+# Karpenter will not launch a Kata node for a pod that requests ate.dev/kvm,
+# because that extended resource is advertised only after atelet starts.
+# This low-priority seed selects the Kata pool without requesting KVM.
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-kata-seed-priority
+  annotations:
+    {{ setResourceNameAnnotation "kata-seed-priority" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: scheduling.k8s.io/v1
+      kind: PriorityClass
+      metadata:
+        name: {{ $state.name }}-kata-seed
+        labels: {{ $state.labels | toJson }}
+      value: -10
+      globalDefault: false
+      preemptionPolicy: Never
+      description: Placeholder priority for Agent Substrate Kata node seeds.
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-kata-seed
+  annotations:
+    {{ setResourceNameAnnotation "kata-seed" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: kata-seed
+        namespace: {{ $state.microvmPool.namespace }}
+        labels:
+          app: kata-seed
+          hops.ops.com.ai/substrate: {{ $state.name }}
+      spec:
+        replicas: {{ $state.microvmPool.seedReplicas }}
+        selector:
+          matchLabels:
+            app: kata-seed
+        template:
+          metadata:
+            labels:
+              app: kata-seed
+          spec:
+            priorityClassName: {{ $state.name }}-kata-seed
+            nodeSelector:
+              {{- range $k, $v := $state.microvmPool.nodeSelector }}
+              {{ $k }}: {{ $v | quote }}
+              {{- end }}
+            tolerations:
+              {{- toYaml $state.microvmPool.seedTolerations | nindent 14 }}
+            containers:
+            - name: pause
+              image: registry.k8s.io/pause:3.10
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  cpu: 10m
+                  memory: 16Mi
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}
 ---
 apiVersion: kubernetes.m.crossplane.io/v1alpha1
 kind: Object

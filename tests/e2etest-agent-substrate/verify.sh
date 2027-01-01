@@ -128,7 +128,7 @@ while [ "$i" -lt 120 ]; do
 done
 if [ "$kata_ready" -lt 1 ]; then
   kubectl get nodes -L kata.hops.ops.com.ai/enabled -o wide || true
-  kubectl describe pod e2e-kata-node || true
+  kubectl -n ate-workers get deploy,pods -o wide || true
   fail "no Ready node labeled kata.hops.ops.com.ai/enabled=true"
 fi
 

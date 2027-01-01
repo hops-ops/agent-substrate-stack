@@ -32,6 +32,14 @@ _items = [
                     spec.forProvider.manifest.spec.sandboxClasses = [{name = "microvm"}]
                 }
                 {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "test-kata-seed"
+                    spec.forProvider.manifest.spec.replicas = 1
+                    spec.forProvider.manifest.spec.template.spec.priorityClassName = "test-kata-seed"
+                    spec.forProvider.manifest.spec.template.spec.nodeSelector = {"kata.hops.ops.com.ai/enabled" = "true"}
+                }
+                {
                     apiVersion = "hops.ops.com.ai/v1alpha1"
                     kind = "PSQLCluster"
                     metadata.name = "test-pg"
