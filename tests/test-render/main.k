@@ -35,6 +35,20 @@ _items = [
                     kind = "PSQLCluster"
                     metadata.name = "test-pg"
                     spec.targetNamespace = "ate-system"
+                    spec.storage.class = "psql"
+                }
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "test-substrate-deployment-ate-idp-server"
+                    spec.forProvider.manifest.spec.template.spec.containers = [{
+                        name = "ate-idp-server"
+                        args = [
+                            "--actor-id-jwt-pool=/run/actor-id-jwt-pool/pool.json"
+                            "--server-cred-bundle=/run/servicedns.podcert.ate.dev/credential-bundle.pem"
+                            "--issuer=https://idp.ate-system.svc"
+                        ]
+                    }]
                 }
             ]
         }

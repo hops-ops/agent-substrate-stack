@@ -95,6 +95,10 @@ spec:
                         type: integer
                       storageSize:
                         type: string
+                      storageClass:
+                        type: string
+                        default: psql
+                        description: StorageClass for the embedded PSQLCluster. The default matches psql-stack. On self-managed Karpenter clusters that class must use the standard EBS CSI provisioner ebs.csi.aws.com.
                   external:
                     type: object
                     properties:

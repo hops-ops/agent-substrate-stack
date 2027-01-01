@@ -132,7 +132,9 @@ jobs:
                 echo "=== persisted verifier log ==="
                 kubectl -n default get configmap e2e-verify-result -o go-template='{{index .data "verify.log"}}{{"\n"}}' || true
                 kubectl get nodes -o wide || true
-                kubectl -n ate-system get pods -o wide || true
+                kubectl -n ate-system get pods,pvc -o wide || true
+                kubectl get storageclass || true
+                kubectl -n ate-system logs job/substrate-bootstrap --tail=80 || true
                 kubectl -n ate-system get events --sort-by=.lastTimestamp | tail -n 40 || true
                 for pod in $(kubectl -n ate-system get pods -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null); do
                   ready=$(kubectl -n ate-system get pod "$pod" -o jsonpath='{.status.containerStatuses[*].ready}' 2>/dev/null || true)

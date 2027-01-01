@@ -131,7 +131,7 @@
     "psqlClusterName" ($embedded.psqlClusterName | default (printf "%s-pg" $name))
     "instances" ($embedded.instances | default 1)
     "storageSize" ($embedded.storageSize | default "10Gi")
-    "storageClass" ($embedded.storageClass | default "gp3")
+    "storageClass" ($embedded.storageClass | default "psql")
     "externalSecretName" ($external.secretName | default "")
     "externalSecretNamespace" ($external.secretNamespace | default $namespace)
   )

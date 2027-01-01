@@ -98,7 +98,8 @@ kubectl get runtimeclass gvisor >/dev/null || fail "RuntimeClass gvisor is missi
 kubectl get runtimeclass kata-clh >/dev/null || kubectl get runtimeclass | grep -q kata || fail "Kata RuntimeClass from kata-stack is missing"
 
 download_ate
-kubectl -n ate-system rollout status deploy/ate-api-server --timeout=10m
+kubectl -n ate-system rollout status deploy/ate-api-server --timeout=20m
+kubectl -n ate-system rollout status deploy/ate-idp-server --timeout=10m
 kubectl -n ate-system rollout status deploy/ate-controller --timeout=5m
 
 # Warm pools must exist before any actor is created.

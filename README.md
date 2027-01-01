@@ -71,8 +71,11 @@ spec:
 ```
 
 Install `psql-stack` (`PSQLStack`) on the workload cluster before the embedded
-database can become ready. Allow ingress clients with
-`spec.ingressAllowedSPIFFEIDs`.
+database can become ready. The embedded cluster uses StorageClass `psql`.
+On self-managed Karpenter clusters, set that class to the standard EBS CSI
+provisioner `ebs.csi.aws.com`. The psql-stack default provisioner is the EKS
+Auto Mode driver, which does not bind volumes on those nodes. Allow ingress
+clients with `spec.ingressAllowedSPIFFEIDs`.
 
 ## Development
 

@@ -2061,6 +2061,7 @@ spec:
               args:
               - --actor-id-jwt-pool=/run/actor-id-jwt-pool/pool.json
               - --server-cred-bundle=/run/servicedns.podcert.ate.dev/credential-bundle.pem
+              - --issuer=https://idp.ate-system.svc
               ports:
               - name: https
                 containerPort: 8443
@@ -3253,36 +3254,6 @@ spec:
           port: 8444
           targetPort: 8444
           protocol: TCP
-  providerConfigRef:
-    name: {{ $state.kubernetesProviderConfigRef.name }}
-    kind: {{ $state.kubernetesProviderConfigRef.kind }}
----
-apiVersion: kubernetes.m.crossplane.io/v1alpha1
-kind: Object
-metadata:
-  name: {{ $state.name }}-substrate-podmonitoring-atenet-router-envoy
-  annotations:
-    {{ setResourceNameAnnotation "substrate-podmonitoring-atenet-router-envoy" }}
-  labels: {{ $state.labels | toJson }}
-spec:
-  managementPolicies: {{ $state.managementPolicies | toJson }}
-  forProvider:
-    manifest:
-      apiVersion: monitoring.googleapis.com/v1
-      kind: PodMonitoring
-      metadata:
-        name: atenet-router-envoy
-        namespace: ate-system
-        labels:
-          app: atenet-router
-      spec:
-        selector:
-          matchLabels:
-            app: atenet-router
-        endpoints:
-        - port: envoy-metrics
-          path: /stats/prometheus
-          interval: 30s
   providerConfigRef:
     name: {{ $state.kubernetesProviderConfigRef.name }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}

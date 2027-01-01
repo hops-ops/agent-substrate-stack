@@ -24,6 +24,7 @@ spec:
   instances: {{ $state.database.instances }}
   storage:
     size: {{ $state.database.storageSize | quote }}
+    class: {{ $state.database.storageClass | quote }}
   app:
     role: substrate
     database: substrate

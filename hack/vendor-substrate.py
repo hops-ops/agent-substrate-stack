@@ -135,6 +135,29 @@ def patch_eks_credential_provider(doc: dict) -> None:
             host_path["type"] = "File"
 
 
+def patch_idp_issuer(doc: dict) -> None:
+    """Set the actor JWT issuer that ate-setup injects at install time.
+
+    The published ate-idp-server manifest omits --issuer. The v1.1.0 binary
+    exits unless that flag matches ate-api-server's actor JWT issuer.
+    """
+    if doc.get("kind") != "Deployment" or doc.get("metadata", {}).get("name") != "ate-idp-server":
+        return
+    containers = (
+        doc.get("spec", {})
+        .get("template", {})
+        .get("spec", {})
+        .get("containers")
+        or []
+    )
+    for container in containers:
+        if container.get("name") != "ate-idp-server":
+            continue
+        args = [arg for arg in (container.get("args") or []) if not str(arg).startswith("--issuer=")]
+        args.append("--issuer=https://idp.ate-system.svc")
+        container["args"] = args
+
+
 def patch_otel(doc: dict) -> None:
     if doc.get("kind") == "ConfigMap" and doc.get("metadata", {}).get("name") == "ate-otel-config":
         # The upstream ConfigMap points at GKE managed OpenTelemetry. EKS has no
@@ -154,8 +177,13 @@ def load_docs(path: Path) -> list[dict]:
     for doc in yaml.safe_load_all(text):
         if not doc:
             continue
+        if doc.get("kind") == "PodMonitoring":
+            # GKE Managed Prometheus CRD. EKS clusters do not serve it, and an
+            # unready PodMonitoring keeps AgentSubstrateStack from becoming Ready.
+            continue
         patch_otel(doc)
         patch_eks_credential_provider(doc)
+        patch_idp_issuer(doc)
         if doc.get("kind") in ("Deployment", "DaemonSet"):
             patch_s3(doc)
         docs.append(doc)

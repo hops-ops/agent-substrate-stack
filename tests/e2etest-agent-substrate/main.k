@@ -213,7 +213,14 @@ _items = [
                     apiVersion = "hops.ops.com.ai/v1alpha1"
                     kind = "PSQLStack"
                     metadata = {name = "psql", namespace = _namespace}
-                    spec.clusterName = _test_name
+                    spec = {
+                        clusterName = _test_name
+                        # Self-managed Karpenter nodes register ebs.csi.aws.com.
+                        # psql-stack defaults to the Auto Mode provisioner, which
+                        # never binds volumes on this cluster.
+                        storageClass.provisioner = "ebs.csi.aws.com"
+                        snapshotClass.driver = "ebs.csi.aws.com"
+                    }
                 }
                 {
                     apiVersion = "kubernetes.m.crossplane.io/v1alpha1"

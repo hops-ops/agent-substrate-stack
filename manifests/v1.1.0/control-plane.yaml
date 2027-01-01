@@ -1766,6 +1766,7 @@ spec:
         args:
         - --actor-id-jwt-pool=/run/actor-id-jwt-pool/pool.json
         - --server-cred-bundle=/run/servicedns.podcert.ate.dev/credential-bundle.pem
+        - --issuer=https://idp.ate-system.svc
         ports:
         - name: https
           containerPort: 8443
@@ -2650,22 +2651,6 @@ spec:
     port: 8444
     targetPort: 8444
     protocol: TCP
----
-apiVersion: monitoring.googleapis.com/v1
-kind: PodMonitoring
-metadata:
-  name: atenet-router-envoy
-  namespace: ate-system
-  labels:
-    app: atenet-router
-spec:
-  selector:
-    matchLabels:
-      app: atenet-router
-  endpoints:
-  - port: envoy-metrics
-    path: /stats/prometheus
-    interval: 30s
 ---
 apiVersion: v1
 kind: ServiceAccount
