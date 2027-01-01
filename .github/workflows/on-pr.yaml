@@ -149,6 +149,10 @@ jobs:
                 done
                 kubectl -n ate-workers get pods,workerpool -o wide || true
                 kubectl -n ate-workers get events --sort-by=.lastTimestamp | tail -n 30 || true
+                for pool in gvisor microvm; do
+                  echo "=== logs deploy/${pool} ==="
+                  kubectl -n ate-workers logs "deploy/${pool}" --all-containers --tail=200 || true
+                done
                 kubectl -n ate-system logs job/substrate-microvm-assets --tail=40 || true
                 seen="$cluster"
               fi

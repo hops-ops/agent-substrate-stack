@@ -33,8 +33,18 @@ wait_workers() {
 
 dump_placement() {
   kubectl ate get actor-templates -a e2e || true
+  kubectl ate get actors -a e2e || true
   kubectl ate get workers -o yaml || true
   kubectl -n ate-workers get workerpool,pods -o wide || true
+  echo "=== gvisor worker logs ==="
+  kubectl -n ate-workers logs deploy/gvisor --all-containers --tail=200 || true
+  echo "=== microvm worker logs ==="
+  kubectl -n ate-workers logs deploy/microvm --all-containers --tail=200 || true
+  actors=$(kubectl ate get actors -a e2e -o json 2>/dev/null | jq -r '.actors[]?.metadata.name // empty' 2>/dev/null || true)
+  for actor in $actors; do
+    echo "=== actor logs ${actor} ==="
+    kubectl ate logs actor "$actor" -a e2e || true
+  done
 }
 
 wait_golden() {
@@ -67,6 +77,13 @@ resume_actor() {
     dump_placement
     fail "resume ${name} failed"
   fi
+  state=$(kubectl ate get actor "$name" -a e2e -o json 2>/dev/null | jq -r '.status.state // .actors[0].status.state // empty' 2>/dev/null || true)
+  case "$state" in
+    ACTOR_STATE_CRASHED)
+      dump_placement
+      fail "actor ${name} entered terminal state ${state}"
+      ;;
+  esac
 }
 
 write_template() {
@@ -89,9 +106,27 @@ containers:
     if [ ! -f /data/marker ]; then echo first > /data/marker; fi
     uname -a > /data/uname
     cat /proc/version > /data/version
+    # The pinned Alpine image has no httpd applet. busybox nc can listen on
+    # port 80 because the actor runs as root. Start it before the egress
+    # probes so the wakeup probe is not waiting on those requests.
+    cat > /data/serve-http << 'EOS'
+#!/bin/sh
+read -r line
+path=\$(printf '%s' "\$line" | awk '{print \$2}')
+file="/data\${path}"
+if [ -f "\$file" ]; then
+  body=\$(cat "\$file")
+  len=\$(printf '%s' "\$body" | wc -c | tr -d ' ')
+  printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' "\$len" "\$body"
+else
+  printf 'HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+fi
+EOS
+    chmod +x /data/serve-http
+    nc -lk -p 80 -e /data/serve-http &
     (wget -q -O /data/denied -T 5 http://example.com || echo denied > /data/denied)
     (wget -q -O /data/allowed -T 8 https://example.com && echo allowed-ok >> /data/allowed || echo allowed-fail > /data/allowed)
-    httpd -f -p 80 -h /data
+    wait
   wakeupProbe:
     httpGet:
       path: /marker

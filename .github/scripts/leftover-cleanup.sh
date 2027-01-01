@@ -88,7 +88,17 @@ for cluster in $(leftover_clusters); do
   echo "Cluster $cluster is gone"
 done
 
-remaining=$(leftover_clusters || true)
+# list-clusters can still return a name for a short time after
+# wait cluster-deleted returns. Recheck before treating that as a leak.
+remaining=""
+for _ in $(seq 1 18); do
+  remaining=$(leftover_clusters || true)
+  if [ -z "$remaining" ]; then
+    break
+  fi
+  echo "e2e-ast clusters still listed, rechecking: $remaining"
+  sleep 10
+done
 if [ -n "$remaining" ]; then
   echo "e2e-ast clusters still present:"
   echo "$remaining"
