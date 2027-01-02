@@ -386,4 +386,181 @@ spec:
     resourceRef:
       name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
 {{- end }}
+# atecontroller removes sandboxconfig.ate.dev/workerpool-protection only while it
+# can list WorkerPools. Keep the controller, its namespace, its RBAC, and the
+# WorkerPool CRD until both SandboxConfigs are gone. Deleting the namespace
+# removes the controller pod even when the Deployment object is still held.
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-controller-before-ate-system
+  annotations:
+    {{ setResourceNameAnnotation "delete-controller-before-ate-system" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-deployment-ate-controller
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-namespace-ate-system
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-ate-system
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-ate-system" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-namespace-ate-system
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-workerpool-crd
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-workerpool-crd" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-customresourcedefinition-workerpools.ate.dev
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-controller-rbac
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-controller-rbac" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-clusterrole-ate-controller
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-controller-binding
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-controller-binding" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-clusterrolebinding-ate-controller
+{{- if $state.microvmPool.enabled }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-ate-system
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-ate-system" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-namespace-ate-system
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-workerpool-crd
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-workerpool-crd" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-customresourcedefinition-workerpools.ate.dev
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-controller-rbac
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-controller-rbac" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-clusterrole-ate-controller
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-controller-binding
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-controller-binding" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-clusterrolebinding-ate-controller
+{{- end }}
 
