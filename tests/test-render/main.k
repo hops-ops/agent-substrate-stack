@@ -40,6 +40,13 @@ _items = [
                     spec.forProvider.manifest.spec.template.spec.nodeSelector = {"kata.hops.ops.com.ai/enabled" = "true"}
                 }
                 {
+                    apiVersion = "protection.crossplane.io/v1beta1"
+                    kind = "Usage"
+                    metadata.name = "test-delete-gvisor-pool-before-workerpool-crd"
+                    spec.by.resourceRef.name = "test-pool-gvisor"
+                    spec.of.resourceRef.name = "test-substrate-customresourcedefinition-workerpools.ate.dev"
+                }
+                {
                     apiVersion = "hops.ops.com.ai/v1alpha1"
                     kind = "PSQLCluster"
                     metadata.name = "test-pg"

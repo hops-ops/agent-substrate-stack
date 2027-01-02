@@ -104,4 +104,14 @@ if [ -n "$remaining" ]; then
   echo "$remaining"
   exit 1
 fi
+
+# Snapshot buckets keep microVM assets and actor checkpoints. Crossplane
+# cannot delete a bucket that is not empty, so remove any that the live
+# run left behind.
+buckets=$(aws s3api list-buckets --query 'Buckets[].Name' --output text | tr '\t' '\n' | awk '/^hops-ate-e2e-ast-[0-9]+$/')
+for bucket in $buckets; do
+  echo "Deleting leftover bucket $bucket"
+  aws s3 rm "s3://$bucket" --recursive >/dev/null || true
+  aws s3api delete-bucket --bucket "$bucket"
+done
 echo "No leftover e2e-ast clusters remain"

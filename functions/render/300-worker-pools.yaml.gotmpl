@@ -225,3 +225,87 @@ spec:
     name: {{ $state.kubernetesProviderConfigRef.name }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
 {{- end }}
+# WorkerPool and SandboxConfig objects must be deleted before their CRDs.
+# If the CRD disappears first, the Kubernetes provider can no longer observe
+# the custom resource and the managed object stays deleting.
+{{- if $state.gvisorPool.enabled }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-pool-before-workerpool-crd
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-pool-before-workerpool-crd" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-pool-gvisor
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-customresourcedefinition-workerpools.ate.dev
+{{- end }}
+{{- if $state.microvmPool.enabled }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-pool-before-workerpool-crd
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-pool-before-workerpool-crd" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-pool-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-customresourcedefinition-workerpools.ate.dev
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-crd
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-crd" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-customresourcedefinition-sandboxconfigs.ate.dev
+{{- end }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-crd
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-crd" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-customresourcedefinition-sandboxconfigs.ate.dev
+
