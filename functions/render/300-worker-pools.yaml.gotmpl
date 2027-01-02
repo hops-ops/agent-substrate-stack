@@ -288,6 +288,44 @@ spec:
     kind: Object
     resourceRef:
       name: {{ $state.name }}-substrate-customresourcedefinition-sandboxconfigs.ate.dev
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-pool-before-sandboxconfig
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-pool-before-sandboxconfig" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-pool-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-controller
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-controller" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-deployment-ate-controller
 {{- end }}
 ---
 apiVersion: protection.crossplane.io/v1beta1
@@ -308,4 +346,44 @@ spec:
     kind: Object
     resourceRef:
       name: {{ $state.name }}-substrate-customresourcedefinition-sandboxconfigs.ate.dev
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-controller
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-controller" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-deployment-ate-controller
+{{- if $state.gvisorPool.enabled }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-pool-before-sandboxconfig
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-pool-before-sandboxconfig" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-pool-gvisor
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+{{- end }}
 

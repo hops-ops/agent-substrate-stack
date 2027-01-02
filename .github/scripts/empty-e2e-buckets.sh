@@ -38,11 +38,23 @@ verify_finished() {
   kubectl -n default get configmap e2e-verify-result >/dev/null 2>&1
 }
 
+cluster_status() {
+  local cluster="$1"
+  local status
+  if ! status=$(aws eks describe-cluster --name "$cluster" --query 'cluster.status' --output text 2>/dev/null); then
+    # A failed describe is not proof that the cluster is gone.
+    echo UNKNOWN
+    return 0
+  fi
+  echo "$status"
+}
+
 seen=""
+gone_checks=0
 for _ in $(seq 1 320); do
   clusters=$(aws eks list-clusters --query 'clusters' --output text | tr '\t' '\n' | awk '/^e2e-ast-[0-9]+$/')
   for cluster in $clusters; do
-    status=$(aws eks describe-cluster --name "$cluster" --query 'cluster.status' --output text 2>/dev/null || echo GONE)
+    status=$(cluster_status "$cluster")
     if [ "$status" = "ACTIVE" ] && verify_finished "$cluster"; then
       empty_bucket "hops-ate-$cluster"
       seen=yes
@@ -51,18 +63,26 @@ for _ in $(seq 1 320); do
       seen=yes
     fi
   done
-  # A bucket can outlive its cluster when deletion started and the cluster
-  # disappeared before the objects were removed.
+  # Keep emptying after the verifier finishes. The test can still write
+  # snapshot objects after the first empty, and cleanup starts later.
   buckets=$(aws s3api list-buckets --query 'Buckets[].Name' --output text | tr '\t' '\n' | awk '/^hops-ate-e2e-ast-[0-9]+$/')
   for bucket in $buckets; do
     cluster=${bucket#hops-ate-}
-    status=$(aws eks describe-cluster --name "$cluster" --query 'cluster.status' --output text 2>/dev/null || echo GONE)
-    if [ "$status" = "GONE" ] || [ "$status" = "DELETING" ]; then
+    status=$(cluster_status "$cluster")
+    if [ "$status" = "DELETING" ]; then
       empty_bucket "$bucket"
       seen=yes
     fi
   done
-  if [ -n "$seen" ] && [ -z "$clusters" ]; then
+  if [ -z "$clusters" ]; then
+    gone_checks=$((gone_checks + 1))
+  else
+    gone_checks=0
+    seen=yes
+  fi
+  # One empty list is not enough. The cluster can be missing from a
+  # single list-clusters response while it is still running.
+  if [ -n "$seen" ] && [ "$gone_checks" -ge 6 ]; then
     echo "No e2e-ast cluster remains"
     exit 0
   fi
