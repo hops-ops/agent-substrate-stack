@@ -1,0 +1,115 @@
+# code: language=yaml
+#
+# S3 snapshot bucket, IAM role, and EKS Pod Identity associations for
+# atelet and ate-api-server. Pod Identity is the hops AWS access pattern.
+#
+
+{{- if $state.snapshotStorage.manageBucket }}
+---
+apiVersion: s3.aws.m.upbound.io/v1beta1
+kind: Bucket
+metadata:
+  name: {{ $state.name }}-snapshots
+  annotations:
+    {{ setResourceNameAnnotation "snapshot-bucket" }}
+    crossplane.io/external-name: {{ $state.snapshotStorage.bucket }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    region: {{ $state.snapshotStorage.region }}
+  providerConfigRef:
+    name: {{ $state.awsProviderConfigRef.name }}
+    kind: {{ $state.awsProviderConfigRef.kind }}
+{{- end }}
+---
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: Role
+metadata:
+  name: {{ $state.name }}-snapshots
+  annotations:
+    {{ setResourceNameAnnotation "snapshot-role" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    assumeRolePolicy: |
+      {
+        "Version": "2012-10-17",
+        "Statement": [{
+          "Effect": "Allow",
+          "Principal": {"Service": "pods.eks.amazonaws.com"},
+          "Action": ["sts:AssumeRole", "sts:TagSession"]
+        }]
+      }
+  providerConfigRef:
+    name: {{ $state.awsProviderConfigRef.name }}
+    kind: {{ $state.awsProviderConfigRef.kind }}
+---
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: RolePolicy
+metadata:
+  name: {{ $state.name }}-snapshots
+  annotations:
+    {{ setResourceNameAnnotation "snapshot-policy" }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    roleSelector:
+      matchLabels:
+        hops.ops.com.ai/agentsubstratestack: {{ $state.name }}
+    policy: |
+      {
+        "Version": "2012-10-17",
+        "Statement": [{
+          "Effect": "Allow",
+          "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket", "s3:GetBucketLocation"],
+          "Resource": [
+            "arn:aws:s3:::{{ $state.snapshotStorage.bucket }}",
+            "arn:aws:s3:::{{ $state.snapshotStorage.bucket }}/*"
+          ]
+        }]
+      }
+  providerConfigRef:
+    name: {{ $state.awsProviderConfigRef.name }}
+    kind: {{ $state.awsProviderConfigRef.kind }}
+---
+apiVersion: eks.aws.m.upbound.io/v1beta1
+kind: PodIdentityAssociation
+metadata:
+  name: {{ $state.name }}-atelet
+  annotations:
+    {{ setResourceNameAnnotation "pod-identity-atelet" }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    region: {{ $state.snapshotStorage.region }}
+    clusterName: {{ $state.clusterName }}
+    namespace: ate-system
+    serviceAccount: atelet
+    roleArnSelector:
+      matchLabels:
+        hops.ops.com.ai/agentsubstratestack: {{ $state.name }}
+  providerConfigRef:
+    name: {{ $state.awsProviderConfigRef.name }}
+    kind: {{ $state.awsProviderConfigRef.kind }}
+---
+apiVersion: eks.aws.m.upbound.io/v1beta1
+kind: PodIdentityAssociation
+metadata:
+  name: {{ $state.name }}-ate-api-server
+  annotations:
+    {{ setResourceNameAnnotation "pod-identity-api" }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    region: {{ $state.snapshotStorage.region }}
+    clusterName: {{ $state.clusterName }}
+    namespace: ate-system
+    serviceAccount: ate-api-server
+    roleArnSelector:
+      matchLabels:
+        hops.ops.com.ai/agentsubstratestack: {{ $state.name }}
+  providerConfigRef:
+    name: {{ $state.awsProviderConfigRef.name }}
+    kind: {{ $state.awsProviderConfigRef.kind }}

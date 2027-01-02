@@ -1,0 +1,685 @@
+# code: language=yaml
+#
+# Warm WorkerPools. gVisor workers schedule onto gvisor-stack nodes, which
+# install runsc and taint themselves for that pool. microVM workers schedule
+# onto kata-stack nested-virtualization nodes.
+#
+
+{{- if $state.gvisorPool.enabled }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-pool-gvisor
+  annotations:
+    {{ setResourceNameAnnotation "pool-gvisor" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: ate.dev/v1
+      kind: WorkerPool
+      metadata:
+        name: {{ $state.gvisorPool.name }}
+        namespace: {{ $state.gvisorPool.namespace }}
+        labels:
+          workload: {{ $state.gvisorPool.name }}
+          hops.ops.com.ai/runtime-class: {{ $state.backends.gvisorRuntimeClassName }}
+      spec:
+        replicas: {{ $state.gvisorPool.replicas }}
+        workerImage: {{ $state.workerImageGvisor | quote }}
+        sandboxClasses:
+        - name: gvisor
+        template:
+          nodeSelector:
+            {{- range $k, $v := $state.gvisorPool.nodeSelector }}
+            {{ $k }}: {{ $v | quote }}
+            {{- end }}
+          tolerations:
+            {{- toYaml $state.gvisorPool.tolerations | nindent 12 }}
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}
+{{- if $state.microvmPool.enabled }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-pool-microvm
+  annotations:
+    {{ setResourceNameAnnotation "pool-microvm" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: ate.dev/v1
+      kind: WorkerPool
+      metadata:
+        name: {{ $state.microvmPool.name }}
+        namespace: {{ $state.microvmPool.namespace }}
+        labels:
+          workload: {{ $state.microvmPool.name }}
+          hops.ops.com.ai/runtime-class: {{ $state.backends.kataRuntimeClassName }}
+      spec:
+        replicas: {{ $state.microvmPool.replicas }}
+        workerImage: {{ $state.workerImageMicrovm | quote }}
+        sandboxClasses:
+        - name: microvm
+        template:
+          nodeSelector:
+            {{- range $k, $v := $state.microvmPool.nodeSelector }}
+            {{ $k }}: {{ $v | quote }}
+            {{- end }}
+          tolerations:
+            {{- toYaml $state.microvmPool.tolerations | nindent 12 }}
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- if $state.microvmPool.seedEnabled }}
+---
+# Karpenter will not launch a Kata node for a pod that requests ate.dev/kvm,
+# because that extended resource is advertised only after atelet starts.
+# This low-priority seed selects the Kata pool without requesting KVM.
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-kata-seed-priority
+  annotations:
+    {{ setResourceNameAnnotation "kata-seed-priority" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: scheduling.k8s.io/v1
+      kind: PriorityClass
+      metadata:
+        name: {{ $state.name }}-kata-seed
+        labels: {{ $state.labels | toJson }}
+      value: -10
+      globalDefault: false
+      preemptionPolicy: Never
+      description: Placeholder priority for Agent Substrate Kata node seeds.
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-kata-seed
+  annotations:
+    {{ setResourceNameAnnotation "kata-seed" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: kata-seed
+        namespace: {{ $state.microvmPool.namespace }}
+        labels:
+          app: kata-seed
+          hops.ops.com.ai/substrate: {{ $state.name }}
+      spec:
+        replicas: {{ $state.microvmPool.seedReplicas }}
+        selector:
+          matchLabels:
+            app: kata-seed
+        template:
+          metadata:
+            labels:
+              app: kata-seed
+          spec:
+            priorityClassName: {{ $state.name }}-kata-seed
+            nodeSelector:
+              {{- range $k, $v := $state.microvmPool.nodeSelector }}
+              {{ $k }}: {{ $v | quote }}
+              {{- end }}
+            tolerations:
+              {{- toYaml $state.microvmPool.seedTolerations | nindent 14 }}
+            containers:
+            - name: pause
+              image: registry.k8s.io/pause:3.10
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  cpu: 10m
+                  memory: 16Mi
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-sandboxconfig-microvm
+  annotations:
+    {{ setResourceNameAnnotation "sandboxconfig-microvm" }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: ate.dev/v1
+      kind: SandboxConfig
+      metadata:
+        name: microvm
+        annotations:
+          sandboxconfig.ate.dev/is-class-default: "true"
+      spec:
+        sandboxClass: microvm
+        defaultVersion: v3
+        versions:
+        - name: v3
+          state: Enabled
+          assets:
+            amd64:
+              cloud-hypervisor:
+                url: "s3://{{ $state.snapshotStorage.bucket }}/microvm-assets/amd64/417d50ed34c1b7b7ec064c16f0dacb5e14124237ee235dee4d6e08e95fbd6e22"
+                sha256: "417d50ed34c1b7b7ec064c16f0dacb5e14124237ee235dee4d6e08e95fbd6e22"
+              virtiofsd:
+                url: "s3://{{ $state.snapshotStorage.bucket }}/microvm-assets/amd64/15b2e72a78cc08a9bd8a6943e89fb69c88cb3cbeb63069efceade835342ac7d4"
+                sha256: "15b2e72a78cc08a9bd8a6943e89fb69c88cb3cbeb63069efceade835342ac7d4"
+              kata-kernel:
+                url: "s3://{{ $state.snapshotStorage.bucket }}/microvm-assets/amd64/011100a36d401b7eff9c4ab132bd570c9a4f9bd7a70550d32b0aaa6cb1455027"
+                sha256: "011100a36d401b7eff9c4ab132bd570c9a4f9bd7a70550d32b0aaa6cb1455027"
+              kata-image:
+                url: "s3://{{ $state.snapshotStorage.bucket }}/microvm-assets/amd64/aa68ad3e59041b00ccaf02a67ad5a40b142eb3c3dec2e1856f73a391b3c8c220"
+                sha256: "aa68ad3e59041b00ccaf02a67ad5a40b142eb3c3dec2e1856f73a391b3c8c220"
+            arm64:
+              cloud-hypervisor:
+                url: "s3://{{ $state.snapshotStorage.bucket }}/microvm-assets/arm64/2ce78f5cb82ff88c7244be050495fa6b61711ce4787d5d248e7dcd7af3672fca"
+                sha256: "2ce78f5cb82ff88c7244be050495fa6b61711ce4787d5d248e7dcd7af3672fca"
+              virtiofsd:
+                url: "s3://{{ $state.snapshotStorage.bucket }}/microvm-assets/arm64/4b43f4f6de6500203b01214a790314eea4182f5f110594ddb28ae2805622f06f"
+                sha256: "4b43f4f6de6500203b01214a790314eea4182f5f110594ddb28ae2805622f06f"
+              kata-kernel:
+                url: "s3://{{ $state.snapshotStorage.bucket }}/microvm-assets/arm64/daa09cde28472ee6afad203a20c94a6ce1c96c9d8dffafdd4c0e87c59262d64a"
+                sha256: "daa09cde28472ee6afad203a20c94a6ce1c96c9d8dffafdd4c0e87c59262d64a"
+              kata-image:
+                url: "s3://{{ $state.snapshotStorage.bucket }}/microvm-assets/arm64/6362419bd8e8a5be77d30d9a7ad520ac0cbe923caf49d39ccbae0d0226a39ab4"
+                sha256: "6362419bd8e8a5be77d30d9a7ad520ac0cbe923caf49d39ccbae0d0226a39ab4"
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}
+# WorkerPool and SandboxConfig objects must be deleted before their CRDs.
+# If the CRD disappears first, the Kubernetes provider can no longer observe
+# the custom resource and the managed object stays deleting.
+{{- if $state.gvisorPool.enabled }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-pool-before-workerpool-crd
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-pool-before-workerpool-crd" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-pool-gvisor
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-customresourcedefinition-workerpools.ate.dev
+{{- end }}
+{{- if $state.microvmPool.enabled }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-pool-before-workerpool-crd
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-pool-before-workerpool-crd" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-pool-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-customresourcedefinition-workerpools.ate.dev
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-crd
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-crd" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-customresourcedefinition-sandboxconfigs.ate.dev
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-pool-before-sandboxconfig
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-pool-before-sandboxconfig" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-pool-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-controller
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-controller" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-deployment-ate-controller
+{{- end }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-crd
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-crd" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-customresourcedefinition-sandboxconfigs.ate.dev
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-controller
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-controller" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-deployment-ate-controller
+{{- if $state.gvisorPool.enabled }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-pool-before-sandboxconfig
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-pool-before-sandboxconfig" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-pool-gvisor
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+{{- end }}
+# atecontroller removes sandboxconfig.ate.dev/workerpool-protection only while it
+# can list WorkerPools. Keep the controller, its namespace, its RBAC, and the
+# WorkerPool CRD until both SandboxConfigs are gone. Deleting the namespace
+# removes the controller pod even when the Deployment object is still held.
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-controller-before-ate-system
+  annotations:
+    {{ setResourceNameAnnotation "delete-controller-before-ate-system" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-deployment-ate-controller
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-namespace-ate-system
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-ate-system
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-ate-system" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-namespace-ate-system
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-workerpool-crd
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-workerpool-crd" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-customresourcedefinition-workerpools.ate.dev
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-controller-rbac
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-controller-rbac" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-clusterrole-ate-controller
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-controller-binding
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-controller-binding" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-clusterrolebinding-ate-controller
+{{- if $state.microvmPool.enabled }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-ate-system
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-ate-system" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-namespace-ate-system
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-workerpool-crd
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-workerpool-crd" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-customresourcedefinition-workerpools.ate.dev
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-controller-rbac
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-controller-rbac" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-clusterrole-ate-controller
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-controller-binding
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-controller-binding" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-clusterrolebinding-ate-controller
+{{- end }}
+# The controller pod can be evicted while SandboxConfigs are still
+# terminating. Recreating it requires the service account and the namespaced
+# role. Keep those until both SandboxConfigs are gone.
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-controller-sa
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-controller-sa" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-serviceaccount-ate-controller
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-controller-role
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-controller-role" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-role-ate-controller
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-controller-rolebinding
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-controller-rolebinding" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-rolebinding-ate-controller
+{{- if $state.microvmPool.enabled }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-controller-sa
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-controller-sa" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-serviceaccount-ate-controller
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-controller-role
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-controller-role" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-role-ate-controller
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-controller-rolebinding
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-controller-rolebinding" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-rolebinding-ate-controller
+{{- end }}
+

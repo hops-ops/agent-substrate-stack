@@ -1,0 +1,38 @@
+# code: language=yaml
+#
+# Embedded PSQLCluster, matching email-marketing-stack. Requires PSQLStack
+# (hops-ops/psql-stack) on the workload cluster. External mode skips this.
+#
+
+{{- if eq $state.database.mode "embedded" }}
+---
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: PSQLCluster
+metadata:
+  name: {{ $state.database.psqlClusterName }}
+  namespace: {{ (getCompositeResource .).metadata.namespace }}
+  annotations:
+    {{ setResourceNameAnnotation "embedded-psql-cluster" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  clusterName: {{ $state.clusterName }}
+  targetNamespace: ate-system
+  labels: {{ $state.labels | toJson }}
+  kubernetesProviderConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+  instances: {{ $state.database.instances }}
+  storage:
+    size: {{ $state.database.storageSize | quote }}
+    class: {{ $state.database.storageClass | quote }}
+  app:
+    role: substrate
+    database: substrate
+  # CloudNativePG leaves superuser network access off unless this is set.
+  # The bootstrap job reads the generated <name>-superuser secret.
+  cnpg:
+    values:
+      enableSuperuserAccess: true
+  monitoring:
+    enabled: false
+{{- end }}

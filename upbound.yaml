@@ -1,0 +1,46 @@
+apiVersion: meta.dev.upbound.io/v2alpha1
+kind: Project
+metadata:
+  name: agent-substrate-stack
+spec:
+  dependsOn:
+  - apiVersion: pkg.crossplane.io/v1
+    kind: Function
+    package: xpkg.crossplane.io/crossplane-contrib/function-auto-ready
+    version: '^v0'
+  - apiVersion: pkg.crossplane.io/v1
+    kind: Provider
+    package: xpkg.crossplane.io/crossplane-contrib/provider-helm
+    version: '^v1'
+  - apiVersion: pkg.crossplane.io/v1
+    kind: Provider
+    package: xpkg.crossplane.io/crossplane-contrib/provider-kubernetes
+    version: '^v1'
+  - apiVersion: pkg.crossplane.io/v1
+    kind: Provider
+    package: xpkg.crossplane.io/crossplane-contrib/provider-aws-s3
+    version: '^v2'
+  - apiVersion: pkg.crossplane.io/v1
+    kind: Provider
+    package: xpkg.crossplane.io/crossplane-contrib/provider-aws-iam
+    version: '^v2'
+  - apiVersion: pkg.crossplane.io/v1
+    kind: Provider
+    package: xpkg.crossplane.io/crossplane-contrib/provider-aws-eks
+    version: '^v2'
+  - apiVersion: pkg.crossplane.io/v1
+    kind: Configuration
+    package: ghcr.io/hops-ops/psql-stack
+    version: '^v0'
+  description: |
+    Installs Agent Substrate v1.1.0 with warm gVisor and microVM pools,
+    S3 sleep/wake snapshots, default-deny egress, and a secret-injecting
+    gateway. Consumes the gvisor RuntimeClass and kata-stack. Optional kagent.
+  license: Apache-2.0
+  maintainer: Patrick Lee Scott <pat@patscott.io>
+  readme: |
+    # agent-substrate-stack
+
+    AgentSubstrateStack installs Agent Substrate on EKS 1.37.
+  repository: ghcr.io/hops-ops/agent-substrate-stack
+  source: github.com/hops-ops/agent-substrate-stack

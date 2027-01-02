@@ -1,0 +1,21 @@
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: AgentSubstrateStack
+metadata:
+  name: agent-substrate
+  namespace: default
+spec:
+  clusterName: my-cluster
+  snapshotStorage:
+    region: us-east-2
+    manageBucket: false
+    bucket: existing-ate-snapshots
+  database:
+    mode: external
+    external:
+      secretName: substrate-postgres
+      secretNamespace: ate-system
+  credentials:
+    namespaceGrants:
+    - atespace: team-a
+      allowedNamespaces:
+      - team-a
