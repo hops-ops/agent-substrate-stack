@@ -126,6 +126,12 @@ containers:
     nc -lk -p 80 -e /data/serve-http &
     (wget -q -O /data/denied -T 5 http://example.com || echo denied > /data/denied)
     (wget -q -O /data/allowed -T 8 https://example.com && echo allowed-ok >> /data/allowed || echo allowed-fail > /data/allowed)
+    injected=\$(wget -q -O - -T 8 --header "Authorization: placeholder" https://httpbin.org/headers || true)
+    case "\$injected" in
+      *placeholder*) echo injected-fail > /data/injected ;;
+      *Bearer*) echo injected-ok > /data/injected ;;
+      *) echo injected-fail > /data/injected ;;
+    esac
     wait
   wakeupProbe:
     httpGet:
@@ -231,7 +237,40 @@ write_template microvm-probe microvm
 wait_golden gvisor-probe
 wait_golden microvm-probe
 
+# Actors start with no egress policy, so every hostname is denied. Allow the
+# hosts this test needs before the actor command runs on resume.
+kubectl -n ate-system create secret generic e2e-api-token --from-literal=token=e2e-injected-secret-value --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n ate-system label secret e2e-api-token ate.dev/credential=true --overwrite
+kubectl -n ate-system apply -f - <<'EOF'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: k8s-credential-provider-namespace-policy
+  namespace: ate-system
+data:
+  namespace-policy.yaml: |
+    policies:
+    - atespace: e2e
+      allowedNamespaces:
+      - ate-system
+EOF
+kubectl -n ate-system rollout restart deploy/k8s-credential-provider
+kubectl -n ate-system rollout status deploy/k8s-credential-provider --timeout=3m
+
 kubectl ate create actor gvisor-1 --template=gvisor-probe -a e2e
+cat > /tmp/egress-policy.yaml <<'EOF'
+rules:
+- https:
+    hostnames: ["example.com"]
+- https:
+    hostnames: ["httpbin.org"]
+    effects:
+      replaceHeaders:
+      - header: Authorization
+        prefix: "Bearer "
+        credentialUri: ate-secret://k8s.io/default/ate-system/e2e-api-token/token
+EOF
+kubectl ate create egress-policy gvisor-1 -a e2e -f /tmp/egress-policy.yaml
 resume_actor gvisor-1
 uname_g=$(fetch gvisor-1 uname)
 log "gvisor uname: ${uname_g}"
@@ -249,10 +288,10 @@ marker=$(fetch gvisor-1 marker)
 log "marker before suspend: ${marker}"
 echo "$marker" | grep -q first || fail "filesystem marker missing before suspend"
 kubectl ate suspend actor gvisor-1 -a e2e --mode=sync
-start=$(date +%s%3N)
+start=$(awk '{printf "%d", $1 * 1000}' /proc/uptime)
 resume_actor gvisor-1
 marker2=$(fetch gvisor-1 marker)
-end=$(date +%s%3N)
+end=$(awk '{printf "%d", $1 * 1000}' /proc/uptime)
 latency=$((end-start))
 log "resume latency ms: ${latency}"
 echo "$marker2" | grep -q first || fail "filesystem marker lost across suspend/resume"
@@ -264,41 +303,15 @@ log "egress allowed probe: ${allowed}"
 echo "$denied" | grep -q denied || fail "disallowed egress was not blocked"
 echo "$allowed" | grep -q allowed-ok || fail "allowed egress did not succeed"
 
-# Credential injection: the actor sends a placeholder. The gateway injects the
-# secret. The actor filesystem must not contain the raw value.
-kubectl -n ate-system create secret generic e2e-api-token --from-literal=token=e2e-injected-secret-value --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n ate-system label secret e2e-api-token ate.dev/credential=true --overwrite || true
-cat <<'EOF' | kubectl -n ate-system apply -f -
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: k8s-credential-provider-namespace-policy
-  namespace: ate-system
-data:
-  namespace-policy.yaml: |
-    policies:
-    - atespace: e2e
-      allowedNamespaces:
-      - ate-system
-EOF
-kubectl -n ate-system rollout restart deploy/k8s-credential-provider
-kubectl -n ate-system rollout status deploy/k8s-credential-provider --timeout=3m
-
-cat > /tmp/cred-policy.yaml <<'EOF'
-rules:
-- https:
-    hostnames: ["httpbin.org"]
-    effects:
-      replaceHeaders:
-      - header: Authorization
-        prefix: "Bearer "
-        credentialUri: ate-secret://k8s.io/default/ate-system/e2e-api-token/token
-EOF
-kubectl ate create egress-policy gvisor-1 -a e2e -f /tmp/cred-policy.yaml || true
-
-# Prove the raw secret is absent from the actor's served files.
-served=$(fetch gvisor-1 marker)
-echo "$served" | grep -q e2e-injected-secret-value && fail "raw credential was visible inside the actor"
+# The actor sent Authorization: placeholder. The gateway replaces that header,
+# and the actor records only whether the placeholder disappeared.
+injected=$(fetch gvisor-1 injected)
+log "credential injection probe: ${injected}"
+echo "$injected" | grep -q injected-ok || fail "gateway did not inject the credential"
+for path in marker uname version denied allowed injected; do
+  served=$(fetch gvisor-1 "$path")
+  echo "$served" | grep -q e2e-injected-secret-value && fail "raw credential was visible inside the actor"
+done
 log "raw credential was not present in actor files"
 
 if kubectl get deploy -n kagent kagent-controller >/dev/null 2>&1; then
