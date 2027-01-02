@@ -38,6 +38,38 @@ verify_finished() {
   kubectl -n default get configmap e2e-verify-result >/dev/null 2>&1
 }
 
+# atecontroller removes sandboxconfig.ate.dev/workerpool-protection after the
+# last WorkerPool is gone. The throwaway cluster can lose its nodes before
+# that controller pod is recreated, and the finalizer then blocks deletion.
+# Release an unused terminating SandboxConfig from outside the cluster.
+release_unused_sandboxconfigs() {
+  local cluster="$1"
+  aws eks update-kubeconfig --name "$cluster" --region "${AWS_REGION:-us-east-2}" >/dev/null || return 0
+  if ! kubectl get crd sandboxconfigs.ate.dev >/dev/null 2>&1; then
+    return 0
+  fi
+  local pools=""
+  if kubectl get crd workerpools.ate.dev >/dev/null 2>&1; then
+    pools=$(kubectl get workerpools.ate.dev -A -o name 2>/dev/null || true)
+  fi
+  if [ -n "$pools" ]; then
+    return 0
+  fi
+  kubectl get sandboxconfigs.ate.dev -o json 2>/dev/null | jq -r '
+    .items[]?
+    | select(.metadata.deletionTimestamp != null)
+    | select((.metadata.finalizers // []) | index("sandboxconfig.ate.dev/workerpool-protection"))
+    | .metadata.name
+  ' | while read -r name; do
+    if [ -z "$name" ]; then
+      continue
+    fi
+    echo "Releasing SandboxConfig $name after WorkerPools are gone"
+    finalizers=$(kubectl get sandboxconfig "$name" -o json | jq -c '[.metadata.finalizers[]? | select(. != "sandboxconfig.ate.dev/workerpool-protection")]')
+    kubectl patch sandboxconfig "$name" --type=merge -p "{\"metadata\":{\"finalizers\":$finalizers}}" >/dev/null || true
+  done
+}
+
 cluster_status() {
   local cluster="$1"
   local status
@@ -57,9 +89,11 @@ for _ in $(seq 1 320); do
     status=$(cluster_status "$cluster")
     if [ "$status" = "ACTIVE" ] && verify_finished "$cluster"; then
       empty_bucket "hops-ate-$cluster"
+      release_unused_sandboxconfigs "$cluster"
       seen=yes
     elif [ "$status" = "DELETING" ]; then
       empty_bucket "hops-ate-$cluster"
+      release_unused_sandboxconfigs "$cluster"
       seen=yes
     fi
   done

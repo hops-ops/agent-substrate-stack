@@ -563,4 +563,123 @@ spec:
     resourceRef:
       name: {{ $state.name }}-substrate-clusterrolebinding-ate-controller
 {{- end }}
+# The controller pod can be evicted while SandboxConfigs are still
+# terminating. Recreating it requires the service account and the namespaced
+# role. Keep those until both SandboxConfigs are gone.
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-controller-sa
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-controller-sa" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-serviceaccount-ate-controller
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-controller-role
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-controller-role" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-role-ate-controller
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-gvisor-sandboxconfig-before-controller-rolebinding
+  annotations:
+    {{ setResourceNameAnnotation "delete-gvisor-sandboxconfig-before-controller-rolebinding" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-sandboxconfig-gvisor-default
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-rolebinding-ate-controller
+{{- if $state.microvmPool.enabled }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-controller-sa
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-controller-sa" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-serviceaccount-ate-controller
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-controller-role
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-controller-role" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-role-ate-controller
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-microvm-sandboxconfig-before-controller-rolebinding
+  annotations:
+    {{ setResourceNameAnnotation "delete-microvm-sandboxconfig-before-controller-rolebinding" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandboxconfig-microvm
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-substrate-rolebinding-ate-controller
+{{- end }}
 
