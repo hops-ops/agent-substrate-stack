@@ -106,6 +106,9 @@ containers:
     if [ ! -f /data/marker ]; then echo first > /data/marker; fi
     uname -a > /data/uname
     cat /proc/version > /data/version
+    # https rules terminate TLS at the egress gateway. BusyBox wget honors
+    # SSL_CERT_FILE, and the projected bundle contains the gateway CA.
+    export SSL_CERT_FILE=/run/ate/egress-trust-bundle/trust-bundle.pem
     # The pinned Alpine image has no httpd applet. busybox nc can listen on
     # port 80 because the actor runs as root. Start it before the egress
     # probes so the wakeup probe is not waiting on those requests.
@@ -125,8 +128,12 @@ containers:
     chmod +x /data/serve-http
     nc -lk -p 80 -e /data/serve-http &
     (wget -q -O /data/denied -T 5 http://example.com || echo denied > /data/denied)
-    (wget -q -O /data/allowed -T 8 https://example.com && echo allowed-ok >> /data/allowed || echo allowed-fail > /data/allowed)
-    injected=\$(wget -q -O - -T 8 --header "Authorization: placeholder" https://httpbin.org/headers || true)
+    if wget -q -O /data/allowed -T 8 https://example.com 2>/data/allowed-err; then
+      echo allowed-ok >> /data/allowed
+    else
+      echo allowed-fail > /data/allowed
+    fi
+    injected=\$(wget -q -O - -T 8 --header "Authorization: placeholder" https://httpbin.org/headers 2>/data/injected-err || true)
     case "\$injected" in
       *placeholder*) echo injected-fail > /data/injected ;;
       *Bearer*) echo injected-ok > /data/injected ;;
@@ -140,6 +147,8 @@ containers:
   volumeMounts:
   - name: data
     mountPath: /data
+  - name: system-info
+    mountPath: /run/ate
 resources:
   limits:
     cpuMillicores: 500
@@ -149,6 +158,14 @@ snapshotConfig:
 volumes:
 - name: data
   durableDir: {}
+- name: system-info
+  systemInfo:
+    dataSources:
+    - trustBundle:
+        names:
+        - egress-mitm.ate.dev
+        - system-roots.ate.dev
+        path: egress-trust-bundle/trust-bundle.pem
 EOF
   if ! kubectl ate create actor-template -f "/tmp/${name}.yaml"; then
     cat "/tmp/${name}.yaml" || true
@@ -301,13 +318,19 @@ allowed=$(fetch gvisor-1 allowed)
 log "egress denied probe: ${denied}"
 log "egress allowed probe: ${allowed}"
 echo "$denied" | grep -q denied || fail "disallowed egress was not blocked"
-echo "$allowed" | grep -q allowed-ok || fail "allowed egress did not succeed"
+if ! echo "$allowed" | grep -q allowed-ok; then
+  log "allowed egress error: $(fetch gvisor-1 allowed-err)"
+  fail "allowed egress did not succeed"
+fi
 
 # The actor sent Authorization: placeholder. The gateway replaces that header,
 # and the actor records only whether the placeholder disappeared.
 injected=$(fetch gvisor-1 injected)
 log "credential injection probe: ${injected}"
-echo "$injected" | grep -q injected-ok || fail "gateway did not inject the credential"
+if ! echo "$injected" | grep -q injected-ok; then
+  log "credential injection error: $(fetch gvisor-1 injected-err)"
+  fail "gateway did not inject the credential"
+fi
 for path in marker uname version denied allowed injected; do
   served=$(fetch gvisor-1 "$path")
   echo "$served" | grep -q e2e-injected-secret-value && fail "raw credential was visible inside the actor"
