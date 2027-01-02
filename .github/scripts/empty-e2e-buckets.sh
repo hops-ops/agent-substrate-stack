@@ -34,7 +34,7 @@ empty_bucket() {
 
 verify_finished() {
   local cluster="$1"
-  aws eks update-kubeconfig --name "$cluster" --region "${AWS_REGION:-us-east-2}" >/dev/null
+  aws eks update-kubeconfig --name "$cluster" --region "${AWS_REGION:-us-east-2}" >/dev/null || return 1
   kubectl -n default get configmap e2e-verify-result >/dev/null 2>&1
 }
 
@@ -55,7 +55,9 @@ release_unused_sandboxconfigs() {
   if [ -n "$pools" ]; then
     return 0
   fi
-  kubectl get sandboxconfigs.ate.dev -o json 2>/dev/null | jq -r '
+  local configs
+  configs=$(kubectl get sandboxconfigs.ate.dev -o json 2>/dev/null || echo '{}')
+  printf '%s' "$configs" | jq -r '
     .items[]?
     | select(.metadata.deletionTimestamp != null)
     | select((.metadata.finalizers // []) | index("sandboxconfig.ate.dev/workerpool-protection"))
@@ -65,9 +67,11 @@ release_unused_sandboxconfigs() {
       continue
     fi
     echo "Releasing SandboxConfig $name after WorkerPools are gone"
-    finalizers=$(kubectl get sandboxconfig "$name" -o json | jq -c '[.metadata.finalizers[]? | select(. != "sandboxconfig.ate.dev/workerpool-protection")]')
+    current=$(kubectl get sandboxconfig "$name" -o json 2>/dev/null || echo '{}')
+    finalizers=$(printf '%s' "$current" | jq -c '[.metadata.finalizers[]? | select(. != "sandboxconfig.ate.dev/workerpool-protection")]')
     kubectl patch sandboxconfig "$name" --type=merge -p "{\"metadata\":{\"finalizers\":$finalizers}}" >/dev/null || true
   done
+  return 0
 }
 
 cluster_status() {
@@ -89,11 +93,11 @@ for _ in $(seq 1 320); do
     status=$(cluster_status "$cluster")
     if [ "$status" = "ACTIVE" ] && verify_finished "$cluster"; then
       empty_bucket "hops-ate-$cluster"
-      release_unused_sandboxconfigs "$cluster"
+      release_unused_sandboxconfigs "$cluster" || true
       seen=yes
     elif [ "$status" = "DELETING" ]; then
       empty_bucket "hops-ate-$cluster"
-      release_unused_sandboxconfigs "$cluster"
+      release_unused_sandboxconfigs "$cluster" || true
       seen=yes
     fi
   done
