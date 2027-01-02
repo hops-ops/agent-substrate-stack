@@ -95,7 +95,7 @@ jobs:
         ]
       timeout-minutes: 100
       cleanup-timeout-minutes: 25
-      delete-extra-resources-timeout-minutes: 25
+      delete-extra-resources-timeout-minutes: 45
 
   e2e-live-diagnostics:
     name: e2e-live-diagnostics
